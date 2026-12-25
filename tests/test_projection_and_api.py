@@ -1,0 +1,300 @@
+"""Testes do motor de projeção (HSK 3.0) e da API."""
+
+import sys
+from datetime import date, timedelta
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[1]
+if str(ROOT) not in sys.path:
+    sys.path.insert(0, str(ROOT))
+
+from App.services import projection  # noqa: E402
+from App.services.storage import Store  # noqa: E402
+
+HOJE = date(2026, 12, 25)
+INICIO = HOJE - timedelta(days=83)
+
+
+def _perfil(**extra):
+    base = {
+        "nome": "Teste",
+        "iniciou_em": INICIO.isoformat(),
+        "meta_hsk": 4,
+        "nivel_inicial": 0,
+        "minutos_semana": 240,
+        "horas_por_aula": 1.0,
+        "palavras_conhecidas": 0,
+        "potenciais": {"vocabulario": 90, "audicao": 85, "leitura": 80, "escrita": 75, "fala": 70},
+    }
+    base.update(extra)
+    return base
+
+
+def _sessoes_em_dia():
+    """3 aulas de 60min + 3 autoestudos de 20min por semana = 240 min/semana."""
+    out = []
+    for dia in range(0, 84):
+        d = INICIO + timedelta(days=dia)
+        if d.weekday() in (0, 2, 4):
+            out.append({"data": d.isoformat(), "tipo": "aula", "duracao_min": 60, "banda_hsk": 2})
+        elif d.weekday() in (1, 3, 5):
+            out.append({"data": d.isoformat(), "tipo": "autoestudo", "duracao_min": 20, "banda_hsk": 2})
+    return out
+
+
+def _atividades():
+    out = []
+    for dia in range(0, 84, 2):
+        d = INICIO + timedelta(days=dia)
+        out.append(
+            {
+                "data": d.isoformat(),
+                "tipo": "exercicio",
+                "habilidade": ["vocabulario", "audicao", "leitura", "escrita", "fala"][(dia // 2) % 5],
+                "itens": 10,
+                "acertos": 8,
+                "duracao_min": 15,
+                "banda_hsk": 2,
+            }
+        )
+    return out
+
+
+# --------------------------------------------------------------------------- #
+# referência HSK
+# --------------------------------------------------------------------------- #
+def test_banda_por_horas():
+    assert projection.banda_por_horas(0)["banda"] == 1
+    assert projection.banda_por_horas(60)["banda"] == 2  # 60h conclui a banda 1
+    assert projection.banda_por_horas(59)["banda"] == 1
+    assert projection.banda_por_horas(2200)["banda"] == 9
+    assert projection.banda_por_horas(99999)["banda"] == 9
+
+
+def test_horas_para_banda():
+    assert projection.hours_para_banda(1) == 60
+    assert projection.hours_para_banda(9) == 2200
+    assert projection.hours_para_banda(0) == 60  # clampa
+
+
+# --------------------------------------------------------------------------- #
+# métricas básicas
+# --------------------------------------------------------------------------- #
+def test_resumo_contagens():
+    sessoes = [
+        {"data": "2026-12-01", "tipo": "aula", "duracao_min": 60},
+        {"data": "2026-12-02", "tipo": "revisao", "duracao_min": 30},
+        {"data": "2026-12-03", "tipo": "simulada", "duracao_min": 90},
+    ]
+    atividades = [
+        {"data": "2026-12-01", "tipo": "exercicio", "itens": 10, "acertos": 8, "duracao_min": 20},
+        {"data": "2026-12-02", "tipo": "teste", "itens": 20, "acertos": 14, "duracao_min": 30},
+        {"data": "2026-12-03", "tipo": "simulada", "itens": 100, "acertos": 65, "duracao_min": 90},
+    ]
+    r = projection.resumo_sessões_atuais(sessoes, atividades)
+    assert r["aulas"] == 1
+    assert r["revisoes"] == 1
+    assert r["sessoes_simuladas"] == 1
+    assert r["atividades"] == 3
+    assert r["exercicios"] == 1
+    assert r["testes"] == 1
+    assert r["simuladas"] == 1
+    assert r["minutos_estudo"] == 320
+    assert r["horas_estudo"] == pytest.approx(5.3, abs=0.1)
+
+
+def test_desempenho_por_habilidade_e_tendencia():
+    atividades = [
+        {"habilidade": "vocabulario", "itens": 10, "acertos": 5, "percentual": 50, "banda_hsk": 1},
+        {"habilidade": "audicao", "itens": 10, "acertos": 9, "percentual": 90, "banda_hsk": 1},
+        {"habilidade": "audicao", "itens": 10, "acertos": 9, "percentual": 90, "banda_hsk": 1},
+        {"habilidade": "audicao", "itens": 10, "acertos": 10, "percentual": 100, "banda_hsk": 2},
+    ]
+    d = projection.desempenho_geral(atividades)
+    assert d["percentual"] == 82.5
+    assert d["por_habilidade"]["vocabulario"]["percentual"] == 50.0
+    assert d["por_habilidade"]["audicao"]["percentual"] == pytest.approx(93.3, abs=0.1)
+    assert d["tendencia"] > 0
+
+
+def test_consistencia_sequencia():
+    hoje = date(2026, 12, 25)
+    sessoes = [{"data": (hoje - timedelta(days=i)).isoformat(), "duracao_min": 30} for i in range(4)]
+    c = projection.consistencia(sessoes, [], hoje)
+    assert c["sequencia_atual"] == 4
+    assert c["dias_ativos_28"] == 4
+    assert c["melhor_sequencia"] == 4
+
+
+# --------------------------------------------------------------------------- #
+# projeção
+# --------------------------------------------------------------------------- #
+def test_projecao_em_dia_nao_atrasa():
+    painel = projection.gerar_painel(_perfil(), _sessoes_em_dia(), _atividades(), HOJE)
+    proj = painel["projecao"]
+    assert proj["realizado_hoje"] >= proj["percentual_meta"] * proj["horas_meta"] / 100 - 1
+    assert proj["dias_atraso_projetado"] is None or proj["dias_atraso_projetado"] <= 0
+    assert painel["diagnostico"]["status"] in ("em_dia", "adiantado")
+    assert len(proj["series"]["previsto"]) > 2
+    assert len(proj["series"]["projetado"]) == len(proj["series"]["previsto"])
+    assert len(proj["series"]["potencial"]) == len(proj["series"]["previsto"])
+
+
+def test_projecao_potencial_acima_do_projetado():
+    painel = projection.gerar_painel(_perfil(), _sessoes_em_dia(), _atividades(), HOJE)
+    series = painel["projecao"]["series"]
+    # no fim do horizonte o potencial máximo não pode ser menor que o projetado
+    assert series["potencial"][-1]["horas"] >= series["projetado"][-1]["horas"] - 0.1
+    assert painel["potencial"]["banda_hsk"] >= painel["bandas"]["atual"]["banda"]
+
+
+def test_projecao_atrasada_gera_risco():
+    # pouca atividade (1 aula de 30min no período todo)
+    sessoes = [{"data": (HOJE - timedelta(days=2)).isoformat(), "tipo": "aula", "duracao_min": 30}]
+    painel = projection.gerar_painel(_perfil(), sessoes, [], HOJE)
+    assert painel["diagnostico"]["status"] in ("atrasado", "risco")
+    assert painel["diagnostico"]["riscos"]
+    assert painel["projecao"]["dias_atraso_projetado"] is not None
+    assert painel["projecao"]["dias_atraso_projetado"] > 0
+
+
+def test_sem_registros_nao_quebra():
+    painel = projection.gerar_painel(_perfil(potenciais={}), [], [], HOJE)
+    assert painel["resumo"]["aulas"] == 0
+    assert painel["bandas"]["atual"]["banda"] == 1
+    assert painel["diagnostico"]["status"] == "risco"
+    assert painel["diagnostico"]["recomendacoes"]
+
+
+def test_nivel_inicial_conta_horas():
+    p0 = projection.gerar_painel(_perfil(nivel_inicial=0), [], [], HOJE)
+    p3 = projection.gerar_painel(_perfil(nivel_inicial=3, meta_hsk=5), [], [], HOJE)
+    assert p3["projecao"]["horas_iniciais"] > p0["projecao"]["horas_iniciais"]
+    assert p3["projecao"]["horas_meta"] == 700
+
+
+def test_palavras_por_horas_interpola():
+    assert projection._palavras_por_horas(0) == 0
+    assert projection._palavras_por_horas(60) == 500
+    assert projection._palavras_por_horas(2200) == 11092
+    assert 0 < projection._palavras_por_horas(30) < 500
+
+
+def test_progresso_vocabulario():
+    sessoes = _sessoes_em_dia()
+    perfil = _perfil(palavras_conhecidas=5000)
+    v = projection.progresso_vocabulario(perfil, sessoes, _atividades(), HOJE)
+    assert v["conhecidas"] == 5000
+    assert v["horas_estudadas"] > 0
+    assert v["status"] in ("acima_do_previsto", "abaixo_do_previsto", "dentro_do_previsto")
+
+
+def test_plano_estudo_soma_meta():
+    painel = projection.gerar_painel(_perfil(), _sessoes_em_dia(), _atividades(), HOJE)
+    total = sum(p["minutos_semana"] for p in painel["plano_estudo"])
+    assert total == pytest.approx(240, abs=25)
+
+
+# --------------------------------------------------------------------------- #
+# API
+# --------------------------------------------------------------------------- #
+@pytest.fixture()
+def client(tmp_path):
+    from fastapi.testclient import TestClient
+
+    import App.main as main_module
+
+    original = main_module.store
+    main_module.store = Store(tmp_path / "store.json")
+    try:
+        yield TestClient(main_module.app)
+    finally:
+        main_module.store = original
+
+
+def test_api_fluxo_completo(client):
+    assert client.get("/api/health").json()["status"] == "ok"
+
+    perfil = client.get("/api/perfil").json()
+    assert perfil["meta_hsk"] == 4
+
+    resp = client.put(
+        "/api/perfil",
+        json={
+            "nome": "Ana",
+            "iniciou_em": INICIO.isoformat(),
+            "meta_hsk": 3,
+            "nivel_inicial": 1,
+            "minutos_semana": 300,
+            "potenciais": {"vocabulario": 80, "audicao": 70},
+        },
+    )
+    assert resp.status_code == 200
+    assert resp.json()["nome"] == "Ana"
+
+    s = client.post(
+        "/api/sessoes",
+        json={"data": HOJE.isoformat(), "tipo": "aula", "duracao_min": 60, "conteudo": "Saudações", "banda_hsk": 1},
+    )
+    assert s.status_code == 201
+    assert "id" in s.json()
+
+    a = client.post(
+        "/api/atividades",
+        json={
+            "data": HOJE.isoformat(),
+            "tipo": "exercicio",
+            "habilidade": "vocabulario",
+            "titulo": "Palavras",
+            "itens": 20,
+            "acertos": 15,
+            "duracao_min": 20,
+            "banda_hsk": 1,
+        },
+    )
+    assert a.status_code == 201
+    assert a.json()["percentual"] == 75.0
+
+    invalida = client.post("/api/atividades", json={"itens": 5, "acertos": 6})
+    assert invalida.status_code == 422
+
+    painel = client.get("/api/dashboard").json()
+    assert painel["resumo"]["aulas"] == 1
+    assert painel["resumo"]["exercicios"] == 1
+    assert painel["resumo"]["horas_estudo"] == pytest.approx(1.3, abs=0.1)
+    assert painel["desempenho"]["percentual"] == 75.0
+    assert "series" in painel["projecao"]
+    assert painel["potencial"]["habilidades"]
+
+    proj = client.get("/api/projecao").json()
+    assert proj["previsao_bandas"][0]["banda"] == 3
+
+    analise = client.get("/api/analise").json()
+    assert analise["diagnostico"]["recomendacoes"]
+
+    voc = client.post("/api/perfil/vocabulario", json={"palavras_conhecidas": 300})
+    assert voc.status_code == 200
+    assert voc.json()["conhecidas"] == 300
+
+    assert client.delete(f"/api/sessoes/{s.json()['id']}").status_code == 200
+    assert client.delete(f"/api/sessoes/{s.json()['id']}").status_code == 404
+    assert client.delete(f"/api/atividades/{a.json()['id']}").status_code == 200
+
+
+def test_api_demo_e_reset(client):
+    assert client.post("/api/demo").status_code == 200
+    painel = client.get("/api/dashboard").json()
+    assert painel["resumo"]["aulas"] > 20
+    assert painel["resumo"]["exercicios"] > 20
+    assert painel["desempenho"]["percentual"] > 50
+
+    assert client.post("/api/reset").status_code == 200
+    painel = client.get("/api/dashboard").json()
+    assert painel["resumo"]["aulas"] == 0
+
+
+def test_api_perfil_invalido(client):
+    resp = client.put("/api/perfil", json={"meta_hsk": 2, "nivel_inicial": 3})
+    assert resp.status_code == 422
