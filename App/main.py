@@ -2,6 +2,10 @@
 main.py
 
 Ponto de entrada da aplicação (FastAPI).
+Dashboard de PERFORMANCE DE ESTUDO (aulas, atividades, exercícios, desempenho
+e projeções). As métricas do ensino de chinês (HSK 3.0) são usadas como escala
+de referência — o projeto não é um app para estudar mandarim.
+
 Serve a API REST em /api e o dashboard web em /.
 """
 
@@ -26,8 +30,12 @@ STATIC_DIR = APP_DIR / "static"
 DEFAULT_UID = "default"
 
 app = FastAPI(
-    title="Chinês Analytics Dashboard",
-    description="Dashboard de métricas e projeções para o ensino de chinês (HSK 3.0).",
+    title="Analytics Dashboard — Performance de Estudo",
+    description=(
+        "Dashboard de performance de estudo: aulas, atividades, exercícios, "
+        "desempenho e projeções (previsto x projetado x potencial máximo) "
+        "usando as métricas do ensino de chinês (HSK 3.0) como escala de referência."
+    ),
     version="2.0.0",
 )
 
@@ -86,16 +94,17 @@ def health():
 
 @app.get("/api/referencia")
 def referencia():
+    """Escala de referência (métricas do ensino de chinês) usada nas projeções."""
     from App.config import benchmarks as bm
 
     return {
-        "sistema": "HSK 3.0 (9 bandas, 3 estágios)",
+        "sistema": "Escala de referência HSK 3.0 (9 bandas, 3 estágios)",
         "palavras_totais": bm.TOTAL_WORDS,
         "horas_hsk9": bm.TOTAL_HOURS_HSK9,
         "horas_fsi_categoria_iv": bm.FSI_CATEGORY_IV_HOURS,
         "niveis": bm.HSK3_LEVELS,
-        "habilidades": bm.SKILL_LABELS,
-        "pesos_habilidades": bm.SKILL_WEIGHTS,
+        "tipos_de_estudo": bm.SKILL_LABELS,
+        "pesos_tipos": bm.SKILL_WEIGHTS,
     }
 
 
@@ -194,7 +203,7 @@ def remover_atividade(activity_id: str, uid: str = Query(DEFAULT_UID)):
 # --------------------------------------------------------------------------- #
 @app.get("/api/dashboard")
 def dashboard(uid: str = Query(DEFAULT_UID), data: date | None = Query(None)):
-    """Painel completo: métricas, curvas (previsto/projetado/potencial), análise."""
+    """Painel de performance: contagens, desempenho, projeções e análise."""
     painel = _painel(_uid(uid), data)
     painel["_acumulado_dias"] = painel.pop("_acumulado_dias", None)
     return painel
@@ -202,7 +211,7 @@ def dashboard(uid: str = Query(DEFAULT_UID), data: date | None = Query(None)):
 
 @app.get("/api/projecao")
 def projecao(uid: str = Query(DEFAULT_UID), data: date | None = Query(None)):
-    """Apenas as curvas de projeção (previsto x projetado x potencial máximo)."""
+    """Curvas de projeção de estudo (previsto x projetado x potencial máximo)."""
     painel = _painel(_uid(uid), data)
     return {
         "projecao": painel["projecao"],
@@ -229,7 +238,7 @@ def analise(uid: str = Query(DEFAULT_UID), data: date | None = Query(None)):
 
 @app.get("/api/resumo")
 def resumo(uid: str = Query(DEFAULT_UID), data: date | None = Query(None)):
-    """Totais: aulas, atividades, exercícios, horas, testes, simulados."""
+    """Totais de performance: aulas, atividades, exercícios, horas, testes, simulados."""
     painel = _painel(_uid(uid), data)
     return painel["resumo"]
 
@@ -239,7 +248,7 @@ def resumo(uid: str = Query(DEFAULT_UID), data: date | None = Query(None)):
 # --------------------------------------------------------------------------- #
 @app.post("/api/demo")
 def popular_demo(uid: str = Query(DEFAULT_UID)):
-    """Gera 12 semanas de dados de exemplo (aulas, exercícios e testes)."""
+    """Gera 12 semanas de registros de exemplo que se encaixam na escala HSK de referência."""
     from datetime import timedelta
 
     uid = _uid(uid)
@@ -257,14 +266,14 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
     ).model_dump(mode="json")
     store.save_profile(uid, perfil)
 
-    conteudos = ["Cumprimentos e saudações", "Números e horas", "Compras e preços", "Família", "Comida e restaurante", "Direções e transporte", "Clima e tempo", "Trabalho e estudos"]
-    atividades = ["vocabulario", "audicao", "leitura", "escrita", "fala"]
+    nv_conteudos = ["Aula 1 — Introdução", "Aula 2 — Conteúdos base", "Aula 3 — Revisão", "Aula 4 — Prática", "Aula 5 — Preparação para teste"]
+    tipos_estudo = ["vocabulario", "audicao", "leitura", "escrita", "fala"]
     titulos = {
-        "vocabulario": "Flashcards e novo vocabulário",
-        "audicao": "Diálogos em áudio",
-        "leitura": "Texto com pinyin",
-        "escrita": "Treino de caracteres",
-        "fala": "Sombras e repetição",
+        "vocabulario": "Exercício de vocabulário",
+        "audicao": "Exercício de audição",
+        "leitura": "Exercício de leitura",
+        "escrita": "Exercício de escrita",
+        "fala": "Exercício de fala",
     }
 
     sessions = []
@@ -279,7 +288,7 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
                     "data": d.isoformat(),
                     "tipo": "aula",
                     "duracao_min": 60 if dia < 60 else 45,
-                    "conteudo": conteudos[dia % len(conteudos)],
+                    "conteudo": nv_conteudos[dia % len(nv_conteudos)],
                     "banda_hsk": min(4, 1 + dia // 28),
                     "notas": "",
                 }
@@ -292,13 +301,13 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
                     "data": d.isoformat(),
                     "tipo": "autoestudo",
                     "duracao_min": 25,
-                    "conteudo": "Revisão de vocabulário com SRS",
+                    "conteudo": "Revisão (autoestudo)",
                     "banda_hsk": min(4, 1 + dia // 28),
                     "notas": "",
                 }
             )
         if dia % 2 == 0:
-            hab = atividades[(dia // 2) % len(atividades)]
+            hab = tipos_estudo[(dia // 2) % len(tipos_estudo)]
             itens = 20 if hab == "vocabulario" else 10
             base = 0.55 + 0.35 * (dia / 84)
             acertos = max(1, min(itens, int(round(itens * (base + ((dia % 5) - 2) * 0.03)))))
@@ -324,7 +333,7 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
                     "data": d.isoformat(),
                     "tipo": "simulada",
                     "duracao_min": 90,
-                    "conteudo": f"Simulado HSK {min(4, 1 + dia // 28)}",
+                    "conteudo": f"Simulado — banda {min(4, 1 + dia // 28)}",
                     "banda_hsk": min(4, 1 + dia // 28),
                     "notas": "Prova simulada completa",
                 }
@@ -337,7 +346,7 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
                     "data": d.isoformat(),
                     "tipo": "simulada",
                     "habilidade": "audicao",
-                    "titulo": f"Simulado HSK {min(4, 1 + dia // 28)}",
+                    "titulo": f"Simulado — banda {min(4, 1 + dia // 28)}",
                     "banda_hsk": min(4, 1 + dia // 28),
                     "itens": 100,
                     "acertos": int(60 + dia * 0.12),
