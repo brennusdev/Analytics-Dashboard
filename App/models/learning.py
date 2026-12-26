@@ -1,8 +1,9 @@
 """
-Modelos de dados do acompanhamento de aprendizado de chinês (HSK).
+Modelos de dados do dashboard de performance de estudo.
 
-Define as entidades persistidas (perfil, sessão de aula, atividade) e os
-modelos de entrada/saída da API.
+O dashboard mede PERFORMANCE DE ESTUDO (aulas, atividades, exercícios,
+desempenho e projeções). As referências do ensino de chinês (bandas HSK,
+vocabulário, horas) são usadas apenas como escala de comparação.
 """
 
 from __future__ import annotations
@@ -14,25 +15,27 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 
 
 class LearnerProfile(BaseModel):
-    """Perfil do estudante de chinês."""
+    """Perfil do estudante (dados usados para calcular performance e projeções)."""
 
     nome: str = Field(default="Estudante", description="Nome do estudante")
     iniciou_em: date = Field(default_factory=date.today, description="Data de início dos estudos")
-    meta_hsk: int = Field(default=4, ge=1, le=9, description="Banda HSK 3.0 desejada (1-9)")
-    nivel_inicial: int = Field(default=0, ge=0, le=9, description="Banda HSK já concluída")
+    meta_hsk: int = Field(
+        default=4, ge=1, le=9, description="Nível-alvo de referência (banda HSK 1-9)"
+    )
+    nivel_inicial: int = Field(default=0, ge=0, le=9, description="Nível de referência já concluído (banda HSK)")
     minutos_semana: int = Field(
         default=180, ge=30, le=1800, description="Meta semanal de estudo em minutos"
     )
     horas_por_aula: float = Field(default=1.0, gt=0, le=4, description="Duração média da aula")
     palavras_conhecidas: int = Field(
-        default=0, ge=0, description="Vocabulário conhecido (estimativa / teste)"
+        default=0, ge=0, description="Vocabulário dominado (estimativa / teste)"
     )
     data_avaliacao: Optional[date] = Field(
         default=None, description="Data da última avaliação de vocabulário"
     )
     potenciais: dict[str, int] = Field(
         default_factory=dict,
-        description="Potencial máximo (0-100) por habilidade: vocabulario, audicao, leitura, escrita, fala",
+        description="Teto de desenvolvimento (0-100) por tipo de estudo: vocabulario, audicao, leitura, escrita, fala",
     )
 
     @field_validator("potenciais")
@@ -41,15 +44,15 @@ class LearnerProfile(BaseModel):
         validos = {"vocabulario", "audicao", "leitura", "escrita", "fala"}
         for chave, nota in value.items():
             if chave not in validos:
-                raise ValueError(f"Habilidade inválida: {chave}")
+                raise ValueError(f"Tipo de estudo inválido: {chave}")
             if not 0 <= nota <= 100:
-                raise ValueError("O potencial deve estar entre 0 e 100.")
+                raise ValueError("O teto de desenvolvimento deve estar entre 0 e 100.")
         return value
 
     @model_validator(mode="after")
     def _meta_maior_que_inicial(self) -> "LearnerProfile":
         if self.meta_hsk <= self.nivel_inicial:
-            raise ValueError("A meta HSK deve ser maior que o nível inicial.")
+            raise ValueError("O nível-alvo deve ser maior que o nível inicial.")
         return self
 
 
@@ -63,13 +66,23 @@ class SessionIn(BaseModel):
     banda_hsk: int = Field(default=1, ge=1, le=9)
     notas: str = Field(default="", max_length=500)
 
+    @field_validator("tipo")
+    @classmethod
+    def _tipo_valido(cls, value: str) -> str:
+        if value not in {"aula", "revisao", "autoestudo", "simulada"}:
+            raise ValueError("Tipo de sessão inválido.")
+        return value
+
 
 class ActivityIn(BaseModel):
     """Registro de atividade, exercício ou teste."""
 
     data: date = Field(default_factory=date.today)
     tipo: str = Field(default="exercicio", description="exercicio | atividade | teste | simulada")
-    habilidade: str = Field(default="vocabulario", description="vocabulario | audicao | leitura | escrita | fala")
+    habilidade: str = Field(
+        default="vocabulario",
+        description="Tipo de estudo: vocabulario | audicao | leitura | escrita | fala",
+    )
     titulo: str = Field(default="", max_length=240)
     banda_hsk: int = Field(default=1, ge=1, le=9)
     itens: int = Field(default=10, ge=1, le=500, description="Número de itens/questões")
@@ -81,7 +94,7 @@ class ActivityIn(BaseModel):
     @classmethod
     def _habilidade_valida(cls, value: str) -> str:
         if value not in {"vocabulario", "audicao", "leitura", "escrita", "fala"}:
-            raise ValueError("Habilidade inválida.")
+            raise ValueError("Tipo de estudo inválido.")
         return value
 
     @field_validator("tipo")
@@ -93,7 +106,7 @@ class ActivityIn(BaseModel):
 
 
 class WordAssessmentIn(BaseModel):
-    """Resultado de um teste de vocabulário."""
+    """Resultado de uma avaliação de vocabulário dominado."""
 
     palavras_conhecidas: int = Field(ge=0)
     data: Optional[date] = None
