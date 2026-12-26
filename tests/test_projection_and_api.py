@@ -268,6 +268,10 @@ def test_api_fluxo_completo(client):
     assert "series" in painel["projecao"]
     assert painel["potencial"]["habilidades"]
 
+    ref = client.get("/api/referencia").json()
+    assert "tipos_de_estudo" in ref
+    assert ref["horas_hsk9"] == 2200
+
     proj = client.get("/api/projecao").json()
     assert proj["previsao_bandas"][0]["banda"] == 3
 
