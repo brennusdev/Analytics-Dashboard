@@ -1,0 +1,21 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.venv/
+venv/
+
+# Testes / ferramentas
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Dados locais e segredos
+App/data/
+.env
+
+# IDE / SO
+.idea/
+.vscode/
+.DS_Store
+Thumbs.db
