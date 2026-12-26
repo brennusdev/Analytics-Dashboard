@@ -1,7 +1,9 @@
 """
 benchmarks.py
 
-Metas de referência do ensino de chinês (mandarim) usadas pelo motor de projeção.
+Escala de referência (métricas do ensino de chinês) usada para medir performance
+de estudo. NÃO é um currículo de mandarim: são apenas os parâmetros de
+benchmark (bandas, vocabulário, horas) que o motor de projeção utiliza.
 
 Fontes:
 - HSK 3.0 (2021): 9 bandas em 3 estágios (Elementar 1-3, Intermediário 4-6,
@@ -13,27 +15,21 @@ Fontes:
 - HSK 2: projeto para 80-120 horas de estudo (Confucius Institute).
 """
 
-# Distribuição sugerida do tempo de estudo entre as habilidades.
-SKILL_WEIGHTS = {
-    "vocabulario": 0.30,
-    "audicao": 0.25,
-    "leitura": 0.20,
-    "escrita": 0.15,
-    "fala": 0.10,
+# Tipos de esforço de estudo usados para medir performance (total e por tipo).
+STUDY_TYPES = {
+    "vocabulario": ("Vocabulário", 0.30),
+    "audicao": ("Audição", 0.25),
+    "leitura": ("Leitura", 0.20),
+    "escrita": ("Escrita", 0.15),
+    "fala": ("Fala", 0.10),
 }
 
+SKILL_WEIGHTS = {k: v[1] for k, v in STUDY_TYPES.items()}
 SKILLS = list(SKILL_WEIGHTS.keys())
+SKILL_LABELS = {k: v[0] for k, v in STUDY_TYPES.items()}
 
-SKILL_LABELS = {
-    "vocabulario": "Vocabulário",
-    "audicao": "Audição",
-    "leitura": "Leitura",
-    "escrita": "Escrita",
-    "fala": "Fala",
-}
-
-# Horas cumulativas de estudo recomendadas para alcançar cada banda do HSK 3.0
-# (partindo do zero). Valores estimados a partir dos benchmarks de mercado
+# Horas cumulativas de estudo recomendadas para alcançar cada banda HSK 3.0
+# (partindo do zero).Valores estimados a partir dos benchmarks de mercado
 # (manuais de escolas de mandarim e FSI Categoria IV).
 HSK3_LEVELS = [
     {
