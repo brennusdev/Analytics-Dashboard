@@ -1,0 +1,202 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Analytics Dashboard — Performance de Estudo</title>
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='.9em' font-size='90'%3E%F0%9F%93%8A%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo">📊</span>
+      <div>
+        <h1>Analytics Dashboard</h1>
+        <p class="subtitle">Performance de estudo · projeção com escala de referência HSK 3.0</p>
+      </div>
+    </div>
+    <div class="topbar-actions">
+      <button id="btn-demo" class="btn btn-ghost" title="Gerar 12 semanas de dados de exemplo">Dados de demonstração</button>
+      <button id="btn-reset" class="btn btn-ghost" title="Apagar todos os registros">Limpar</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Resumo de performance -->
+    <section id="cards" class="cards" aria-label="Resumo de performance"></section>
+
+    <!-- Status da projeção -->
+    <section class="panel status-panel">
+      <div class="status-main">
+        <span id="status-badge" class="badge">—</span>
+        <h2 id="status-title">Carregando…</h2>
+        <p id="status-summary" class="muted"></p>
+      </div>
+      <div class="status-meta">
+        <div><span class="label">Meta semanal</span><strong id="meta-semana">—</strong></div>
+        <div><span class="label">Realizado na semana</span><strong id="semana-feita">—</strong></div>
+        <div><span class="label">Cumprimento semanal</span><strong id="semana-pct">—</strong></div>
+        <div><span class="label">Dias ativos (28d)</span><strong id="dias-ativos">—</strong></div>
+      </div>
+    </section>
+
+    <!-- Gráfico das curvas -->
+    <section class="panel">
+      <div class="panel-head">
+        <h2>Desenvolvimento: previsto × projetado × potencial máximo</h2>
+        <div class="legend">
+          <span><i class="dot previsto"></i>Previsto</span>
+          <span><i class="dot projetado"></i>Projetado</span>
+          <span><i class="dot potencial"></i>Potencial máximo</span>
+        </div>
+      </div>
+      <div class="chart-wrap">
+        <canvas id="chart-projecao" height="360"></canvas>
+      </div>
+      <div id="chart-summary" class="chart-summary"></div>
+    </section>
+
+    <div class="grid-2">
+      <!-- Desempenho por tipo de estudo -->
+      <section class="panel">
+        <div class="panel-head"><h2>Desempenho por tipo de estudo</h2></div>
+        <div id="desempenho-tipos"></div>
+      </section>
+
+      <!-- Potencial por tipo de estudo -->
+      <section class="panel">
+        <div class="panel-head"><h2>Potencial máximo por tipo de estudo</h2></div>
+        <div id="potencial-tipos"></div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <!-- Painel de análise -->
+      <section class="panel">
+        <div class="panel-head"><h2>Painel de análise</h2></div>
+        <div id="analise"></div>
+      </section>
+
+      <!-- Previsão de níveis -->
+      <section class="panel">
+        <div class="panel-head"><h2>Previsão de níveis (escala de referência)</h2></div>
+        <div id="previsao"></div>
+      </section>
+    </div>
+
+    <div class="grid-2">
+      <!-- Plano semanal -->
+      <section class="panel">
+        <div class="panel-head"><h2>Plano semanal sugerido</h2></div>
+        <div id="plano"></div>
+      </section>
+
+      <!-- Atividade por mês -->
+      <section class="panel">
+        <div class="panel-head"><h2>Atividade por mês</h2></div>
+        <div id="por-mes"></div>
+      </section>
+    </div>
+
+    <!-- Formulários -->
+    <section class="panel forms">
+      <div class="panel-head">
+        <h2>Registrar</h2>
+        <div class="tabs" role="tablist">
+          <button class="tab active" data-tab="sessao">Aula / sessão</button>
+          <button class="tab" data-tab="atividade">Exercício / atividade</button>
+          <button class="tab" data-tab="perfil">Perfil</button>
+        </div>
+      </div>
+
+      <!-- Form sessão -->
+      <form id="form-sessao" class="form-grid" data-form="sessao">
+        <label>Data <input type="date" name="data" required /></label>
+        <label>Tipo
+          <select name="tipo">
+            <option value="aula">Aula</option>
+            <option value="revisao">Revisão</option>
+            <option value="autoestudo">Autoestudo</option>
+            <option value="simulada">Simulada</option>
+          </select>
+        </label>
+        <label>Duração (min) <input type="number" name="duracao_min" min="5" max="480" value="60" required /></label>
+        <label>Conteúdo <input type="text" name="conteudo" maxlength="240" placeholder="Ex.: Revisão de questões" /></label>
+        <label>Nível (escala HSK) <input type="number" name="banda_hsk" min="1" max="9" value="1" /></label>
+        <button type="submit" class="btn btn-primary">Salvar sessão</button>
+      </form>
+
+      <!-- Form atividade -->
+      <form id="form-atividade" class="form-grid hidden" data-form="atividade">
+        <label>Data <input type="date" name="data" required /></label>
+        <label>Tipo
+          <select name="tipo">
+            <option value="exercicio">Exercício</option>
+            <option value="atividade">Atividade</option>
+            <option value="teste">Teste</option>
+            <option value="simulada">Simulada</option>
+          </select>
+        </label>
+        <label>Tipo de estudo
+          <select name="habilidade">
+            <option value="vocabulario">Vocabulário</option>
+            <option value="audicao">Audição</option>
+            <option value="leitura">Leitura</option>
+            <option value="escrita">Escrita</option>
+            <option value="fala">Fala</option>
+          </select>
+        </label>
+        <label>Título <input type="text" name="titulo" maxlength="240" placeholder="Ex.: Exercício de leitura" /></label>
+        <label>Itens <input type="number" name="itens" min="1" max="500" value="10" required /></label>
+        <label>Acertos <input type="number" name="acertos" min="0" max="500" value="7" required /></label>
+        <label>Duração (min) <input type="number" name="duracao_min" min="0" max="480" value="15" /></label>
+        <label>Nível (escala HSK) <input type="number" name="banda_hsk" min="1" max="9" value="1" /></label>
+        <button type="submit" class="btn btn-primary">Salvar atividade</button>
+      </form>
+
+      <!-- Form perfil -->
+      <form id="form-perfil" class="form-grid hidden" data-form="perfil">
+        <label>Nome <input type="text" name="nome" maxlength="80" required /></label>
+        <label>Início dos estudos <input type="date" name="iniciou_em" required /></label>
+        <label>Nível-alvo (HSK) <input type="number" name="meta_hsk" min="1" max="9" value="4" /></label>
+        <label>Nível inicial (HSK) <input type="number" name="nivel_inicial" min="0" max="9" value="0" /></label>
+        <label>Meta semanal (min) <input type="number" name="minutos_semana" min="30" max="1800" value="180" /></label>
+        <label>Duração média da aula (h) <input type="number" name="horas_por_aula" min="0.25" max="4" step="0.25" value="1" /></label>
+        <label>Vocabulário dominado <input type="number" name="palavras_conhecidas" min="0" value="0" /></label>
+        <div class="potenciais">
+          <span class="label">Teto de desenvolvimento (0–100)</span>
+          <div class="potenciais-grid">
+            <label>Vocabulário <input type="number" name="pot_vocabulario" min="0" max="100" value="80" /></label>
+            <label>Audição <input type="number" name="pot_audicao" min="0" max="100" value="80" /></label>
+            <label>Leitura <input type="number" name="pot_leitura" min="0" max="100" value="80" /></label>
+            <label>Escrita <input type="number" name="pot_escrita" min="0" max="100" value="75" /></label>
+            <label>Fala <input type="number" name="pot_fala" min="0" max="100" value="75" /></label>
+          </div>
+        </div>
+        <button type="submit" class="btn btn-primary">Salvar perfil</button>
+      </form>
+      <p id="form-feedback" class="muted"></p>
+    </section>
+
+    <!-- Registros recentes -->
+    <div class="grid-2">
+      <section class="panel">
+        <div class="panel-head"><h2>Sessões recentes</h2></div>
+        <div class="table-wrap"><table id="tabela-sessoes"></table></div>
+      </section>
+      <section class="panel">
+        <div class="panel-head"><h2>Atividades recentes</h2></div>
+        <div class="table-wrap"><table id="tabela-atividades"></table></div>
+      </section>
+    </div>
+
+    <footer class="footer">
+      <p><strong>Escala de referência:</strong> HSK 3.0 — 9 bandas em 3 estágios (1–3 Elementar, 4–6 Intermediário, 7–9 Avançado), 11.092 palavras, 3.000 caracteres, 572 estruturas; FSI Categoria IV (~2.200 h).</p>
+      <p class="muted">Os números de HSK são apenas referência de comparação para a performance de estudo — o dashboard mede aulas, atividades, exercícios, desempenho e projeções.</p>
+    </footer>
+  </main>
+
+  <script src="/static/app.js"></script>
+</body>
+</html>
