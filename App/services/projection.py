@@ -1,21 +1,20 @@
 """
 projection.py
 
-Motor de projeção do desenvolvimento no estudo de chinês (HSK 3.0).
+Motor de performance de estudo (escala de referência: métricas do ensino de chinês/HSK 3.0).
 
-Compara três curvas ao longo do tempo:
-1. PREVISTO   — o que deveria ter sido feito segundo a meta do perfil.
+Compara três curvas de horas estudadas ao longo do tempo:
+1. PREVISTO   — o que deveria ter sido cumprido segundo a meta semanal do estudante.
 2. PROJETADO  — o que efetivamente está sendo feito, projetado para frente
                 (ajustado por desempenho em exercícios e consistência).
 3. POTENCIAL MÁXIMO — o teto possível se o estudante mantivesse o ritmo máximo
-                recomendado para bater a meta HSK dentro do prazo.
+                recomendado até a data-meta.
 
-Tudo em "horas equivalentes" de estudo e em bandas HSK.
+Tudo em horas de estudo e em níveis de referência (escala HSK 3.0).
 """
 
 from __future__ import annotations
 
-import math
 from datetime import date, timedelta
 from typing import Any, Iterable
 
@@ -470,7 +469,7 @@ def _potencial_maximo(
     desempenho: dict[str, Any],
     consist: dict[str, Any],
 ) -> dict[str, Any]:
-    """Estimativa do potencial máximo (em banda HSK e em habilidades)."""
+    """Estimativa do teto de desenvolvimento (em nível de referência e por tipo de estudo)."""
     # 1) potencial por tempo: quanto daria se mantivesse o ritmo máximo
     ritmo_max = projecao["ritmo_maximo_h"]
     prazo_dias = max(1, (projecao["data_meta"] - hoje).days)
@@ -516,6 +515,7 @@ def _potencial_maximo(
 
     return {
         "banda_hsk": banda_potencial["banda"],
+        "nivel": banda_potencial["banda"],
         "estagio": banda_potencial["estagio"],
         "cefr": banda_potencial["cefr"],
         "horas_potenciais_ate_meta": round(horas_potenciais_meta, 1),
@@ -524,8 +524,8 @@ def _potencial_maximo(
         "media_habilidades": round(media_habilidades, 1),
         "habilidades": habilidades,
         "observacao": (
-            "O potencial máximo considera o ritmo máximo recomendado até a data-meta e "
-            "o maior desempenho já observado em cada habilidade. É um teto estimado, não uma garantia."
+            "Teto de desenvolvimento: considera o ritmo máximo recomendado até a data-meta e "
+            "o maior desempenho já observado em cada tipo de estudo. É uma estimativa, não uma garantia."
         ),
     }
 
@@ -579,13 +579,26 @@ def _diagnostico(
             status = "atrasado"
             rotulo = "Atrasado em relação ao previsto"
         riscos.append(
-            f"No ritmo projetado, a meta HSK {meta['level']} chega em "
+            f"No ritmo projetado, o nível-alvo (banda {meta['level']}) chega em "
             f"{_fmt_data(projecao['data_projetada'])} — {atraso} dias depois do previsto "
             f"({_fmt_data(projecao['data_meta'])})."
         )
         recomendacoes.append(
             f"Faltam {_fmt_dur(max(0, projecao['ritmos']['previsto_semana_min'] - projecao['ritmos']['observado_semana_min']))}"
             "/semana para cumprir a meta no prazo planejado."
+        )
+    elif projecao["data_projetada"] and projecao["data_projetada"] < projecao["data_meta"]:
+        adiantamento = (projecao["data_meta"] - projecao["data_projetada"]).days
+        previsao_meta_local = next((p for p in previsao if p["banda"] == meta["level"]), None)
+        data_txt = (
+            _fmt_data(projecao["data_projetada"])
+            if previsao_meta_local and previsao_meta_local.get("data_estimada")
+            else ""
+        )
+        fortes.append(
+            f"No ritmo projetado, o nível-alvo (banda {meta['level']}) chega em "
+            f"{data_txt or _fmt_data(projecao['data_projetada'])} — {adiantamento} dias antes da data-meta "
+            f"({_fmt_data(projecao['data_meta'])})."
         )
 
     if desempenho["itens"] > 0:
@@ -606,7 +619,7 @@ def _diagnostico(
         fracas = [k for k, v in por_hab.items() if v["percentual"] < 60]
         if fracas:
             nomes = ", ".join(bm.SKILL_LABELS.get(k, k) for k in fracas)
-            riscos.append(f"Habilidades com desempenho abaixo de 60%: {nomes}.")
+            riscos.append(f"Tipos de estudo com desempenho abaixo de 60%: {nomes}.")
             recomendacoes.append(f"Reforce {nomes} com exercícios direcionados.")
         fortes_hab = [k for k, v in por_hab.items() if v["percentual"] >= 80]
         if fortes_hab:
@@ -631,7 +644,7 @@ def _diagnostico(
 
     if not recomendacoes:
         recomendacoes.append("Mantenha o ritmo atual e registre exercícios regularmente.")
-        recomendacoes.append("Agende uma simulação HSK para validar a banda estimada.")
+        recomendacoes.append("Agende uma simulação para validar o nível estimado.")
 
     previsao_meta = next((p for p in previsao if p["banda"] == meta["level"]), None)
     return {
@@ -651,7 +664,7 @@ def _plano_estudo(
     desempenho: dict[str, Any],
     consist: dict[str, Any],
 ) -> list[dict[str, Any]]:
-    """Plano semanal sugerido: revisão + habilidades mais fracas + prática."""
+    """Plano semanal sugerido: mais tempo nos tipos de estudo com pior desempenho."""
     por_hab = desempenho.get("por_habilidade", {})
     pesos = dict(bm.SKILL_WEIGHTS)
     for skill in bm.SKILLS:
@@ -856,7 +869,7 @@ def gerar_painel(
         "por_banda": _marcos_concluidos(sessions, activities),
         "por_mes": _por_mes(sessions, activities),
         "referencia": {
-            "sistema": "HSK 3.0 (9 bandas, 3 estágios)",
+            "sistema": "Escala de referência HSK 3.0 (9 bandas, 3 estágios)",
             "palavras_totais": bm.TOTAL_WORDS,
             "horas_hsk9": bm.TOTAL_HOURS_HSK9,
             "horas_fsi_categoria_iv": bm.FSI_CATEGORY_IV_HOURS,
