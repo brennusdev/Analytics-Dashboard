@@ -1,13 +1,13 @@
 """
 storage.py
 
-Persistência simples em arquivo JSON (sem dependência de banco de dados).
+Persistência simples em arquivo JSON de um dashboard de performance de estudo.
 
 Estrutura:
     App/data/store.json
         { "profiles": {"<uid>": {...}}, "sessions": {"<uid>": [...]}, "activities": {"<uid>": [...]} }
 
-Cada estudante é identificado por um `uid` (ex.: "default" ou o usuário do sistema).
+Cada estudante é identificado por um `uid` (ex.: "default").
 """
 
 from __future__ import annotations
