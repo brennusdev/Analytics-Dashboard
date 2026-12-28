@@ -207,7 +207,7 @@ def client(tmp_path):
     import App.main as main_module
 
     original = main_module.store
-    main_module.store = Store(tmp_path / "store.json")
+    main_module.store = Store(tmp_path / "dashboard.db")
     try:
         yield TestClient(main_module.app)
     finally:
