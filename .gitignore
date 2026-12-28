@@ -10,8 +10,11 @@ venv/
 .coverage
 htmlcov/
 
-# Dados locais e segredos
+# Dados locais (SQLite) e segredos
 App/data/
+*.db
+*.db-wal
+*.db-shm
 .env
 
 # IDE / SO
