@@ -1,36 +1,36 @@
-# Analytics Dashboard ó Performance de Estudo
+# Analytics Dashboard ‚Äî Performance de Estudo
 
-Dashboard de **performance de estudo** que acompanha aulas, atividades, exercÌcios
-e testes, compara o que **foi previsto**, o que est· **projetado** e o **potencial
-m·ximo** de desenvolvimento ao longo do tempo, com um painel de an·lise
-(desempenho, consistÍncia, riscos, recomendaÁıes e plano semanal).
+Dashboard de **performance de estudo** que acompanha aulas, atividades, exerc√≠cios
+e testes, compara o que **foi previsto**, o que est√° **projetado** e o **potencial
+m√°ximo** de desenvolvimento ao longo do tempo, com um painel de an√°lise
+(desempenho, consist√™ncia, riscos, recomenda√ß√µes e plano semanal).
 
-As mÈtricas do **ensino de chinÍs (HSK 3.0)** s„o usadas apenas como **escala de
-referÍncia** para traduzir horas de estudo em nÌveis, datas e metas ó o projeto
-n„o È um aplicativo para estudar mandarim.
+As m√©tricas do **ensino de chin√™s (HSK 3.0)** s√£o usadas apenas como **escala de
+refer√™ncia** para traduzir horas de estudo em n√≠veis, datas e metas ‚Äî o projeto
+n√£o √© um aplicativo para estudar mandarim.
 
 ## Funcionalidades
 
-- **Resumo de performance**: aulas, atividades, exercÌcios, testes, simulados,
-  horas de estudo, desempenho mÈdio e nÌvel estimado.
-- **ProjeÁ„o em trÍs curvas**: previsto (meta semanal), projetado (ritmo real
-  ajustado por desempenho e consistÍncia) e potencial m·ximo (teto atÈ a
+- **Resumo de performance**: aulas, atividades, exerc√≠cios, testes, simulados,
+  horas de estudo, desempenho m√©dio e n√≠vel estimado.
+- **Proje√ß√£o em tr√™s curvas**: previsto (meta semanal), projetado (ritmo real
+  ajustado por desempenho e consist√™ncia) e potencial m√°ximo (teto at√© a
   data-meta).
-- **Painel de an·lise**: desempenho por tipo de estudo (Vocabul·rio, AudiÁ„o,
-  Leitura, Escrita, Fala), tendÍncia, consistÍncia (dias ativos nos ˙ltimos
-  28 dias, sequÍncia), pontos fortes, riscos e recomendaÁıes.
-- **Previs„o de nÌveis** e **plano semanal sugerido** (tempo redistribuÌdo para
+- **Painel de an√°lise**: desempenho por tipo de estudo (Vocabul√°rio, Audi√ß√£o,
+  Leitura, Escrita, Fala), tend√™ncia, consist√™ncia (dias ativos nos √∫ltimos
+  28 dias, sequ√™ncia), pontos fortes, riscos e recomenda√ß√µes.
+- **Previs√£o de n√≠veis** e **plano semanal sugerido** (tempo redistribu√≠do para
   os tipos de estudo com pior desempenho).
-- **Registro** de sessıes (aula, revis„o, autoestudo, simulada), atividades
-  (exercÌcio, atividade, teste, simulada) e perfil (meta semanal, nÌvel-alvo,
-  vocabul·rio dominado, tetos de desenvolvimento).
-- **Dados de demonstraÁ„o** (12 semanas) para explorar o dashboard.
+- **Registro** de sess√µes (aula, revis√£o, autoestudo, simulada), atividades
+  (exerc√≠cio, atividade, teste, simulada) e perfil (meta semanal, n√≠vel-alvo,
+  vocabul√°rio dominado, tetos de desenvolvimento).
+- **Dados de demonstra√ß√£o** (12 semanas) para explorar o dashboard.
 
-## Escala de referÍncia (HSK 3.0)
+## Escala de refer√™ncia (HSK 3.0)
 
-- 9 bandas em 3 est·gios: Elementar (1ñ3), Intermedi·rio (4ñ6), AvanÁado (7ñ9).
+- 9 bandas em 3 est√°gios: Elementar (1‚Äì3), Intermedi√°rio (4‚Äì6), Avan√ßado (7‚Äì9).
 - 11.092 palavras, 3.000 caracteres e 572 estruturas gramaticais no total.
-- Horas cumulativas de referÍncia: 60 h (banda 1) atÈ 2.200 h (banda 9,
+- Horas cumulativas de refer√™ncia: 60 h (banda 1) at√© 2.200 h (banda 9,
   alinhado ao FSI Categoria IV para mandarim).
 
 ## Como rodar
@@ -41,7 +41,7 @@ uvicorn App.main:app --reload
 ```
 
 Acesse `http://localhost:8000` para o dashboard e `http://localhost:8000/docs`
-para a documentaÁ„o interativa da API.
+para a documenta√ß√£o interativa da API.
 
 ### Docker
 
@@ -51,38 +51,62 @@ docker compose up --build
 
 ## API
 
-| MÈtodo | Rota | DescriÁ„o |
+| M√©todo | Rota | Descri√ß√£o |
 | --- | --- | --- |
-| GET | `/api/dashboard` | Painel completo (resumo, projeÁ„o, an·lise) |
-| GET | `/api/projecao` | Curvas previsto ◊ projetado ◊ potencial m·ximo |
-| GET | `/api/analise` | Desempenho, consistÍncia, diagnÛstico e plano |
-| GET | `/api/resumo` | Totais de aulas, atividades, exercÌcios e horas |
-| GET | `/api/referencia` | Escala de referÍncia HSK 3.0 |
+| GET | `/api/health` | Status + estat√≠sticas do banco (tamanho, contagens, integridade) |
+| GET | `/api/dashboard` | Painel completo (resumo, proje√ß√£o, an√°lise) |
+| GET | `/api/projecao` | Curvas previsto √ó projetado √ó potencial m√°ximo |
+| GET | `/api/analise` | Desempenho, consist√™ncia, diagn√≥stico e plano |
+| GET | `/api/resumo` | Totais de aulas, atividades, exerc√≠cios e horas |
+| GET | `/api/referencia` | Escala de refer√™ncia HSK 3.0 |
 | GET / PUT | `/api/perfil` | Consultar / atualizar perfil |
-| POST | `/api/perfil/vocabulario` | Registrar vocabul·rio dominado |
-| GET / POST | `/api/sessoes` | Listar / registrar sess„o (aula, revis„oÖ) |
-| DELETE | `/api/sessoes/{id}` | Remover sess„o |
-| GET / POST | `/api/atividades` | Listar / registrar atividade ou exercÌcio |
+| POST | `/api/perfil/vocabulario` | Registrar vocabul√°rio dominado |
+| GET / POST | `/api/sessoes` | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `limite`, `deslocamento`) / registrar sess√£o |
+| DELETE | `/api/sessoes/{id}` | Remover sess√£o |
+| GET | `/api/sessoes/total` | Total de sess√µes do estudante |
+| GET / POST | `/api/atividades` | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `habilidade`, `limite`, `deslocamento`) / registrar atividade |
 | DELETE | `/api/atividades/{id}` | Remover atividade |
-| GET | `/api/vocabulario` | Progresso de vocabul·rio vs. previsto |
+| GET | `/api/atividades/total` | Total de atividades do estudante |
+| GET | `/api/vocabulario` | Progresso de vocabul√°rio vs. previsto |
 | POST | `/api/demo` | Popular 12 semanas de dados de exemplo |
 | POST | `/api/reset` | Apagar os registros do estudante |
 
-Par‚metros opcionais: `uid` (identificador do estudante, padr„o `default`) e
-`data` (data de referÍncia para a projeÁ„o, formato `AAAA-MM-DD`).
+Par√¢metros opcionais: `uid` (identificador do estudante, padr√£o `default`) e
+`data` (data de refer√™ncia para a proje√ß√£o, formato `AAAA-MM-DD`).
+
+## Banco de dados
+
+SQLite em arquivo (`App/data/dashboard.db`; caminho configur√°vel por `DB_PATH`).
+
+| Tabela | Conte√∫do |
+| --- | --- |
+| `estudantes` | Perfil por `uid` (PK), com `CHECK` de faixas e `meta_hsk > nivel_inicial` |
+| `sessoes` | Aulas/sess√µes, FK `uid` ‚Üí `estudantes` (`ON DELETE CASCADE`) |
+| `atividades` | Exerc√≠cios/atividades/testes, FK `uid` e `CHECK acertos <= itens` |
+| `schema_versoes` | Hist√≥rico das migra√ß√µes aplicadas |
+
+- WAL + `foreign_keys` + `busy_timeout`: leituras n√£o bloqueiam escritas e
+  m√∫ltiplos processos podem compartilhar o arquivo.
+- Transa√ß√µes `BEGIN IMMEDIATE` para opera√ß√µes compostas (ex.: `/api/demo` grava
+  perfil + sess√µes + atividades de uma vez).
+- √çndices em `(uid, data)`, `(uid, tipo)` e `(uid, habilidade)`.
+- Migra√ß√µes versionadas (`PRAGMA user_version`, em `App/services/migrations.py`).
+- Importa√ß√£o do antigo JSON: `python -m App.services.migrate_json`.
 
 ## Estrutura
 
 ```
 App/
-  main.py                 API FastAPI + entrega do dashboard
-  config/benchmarks.py    Escala de referÍncia HSK 3.0
-  models/learning.py      Modelos Pydantic (perfil, sess„o, atividade)
-  services/projection.py  Motor de performance, projeÁ„o e an·lise
-  services/storage.py     PersistÍncia em JSON (App/data/store.json)
-  static/                 Dashboard web (index.html, style.css, app.js)
-  data/                   Banco JSON local (ignorado no git)
-tests/                    Testes (pytest)
+  main.py                   API FastAPI + entrega do dashboard
+  config/benchmarks.py      Escala de refer√™ncia HSK 3.0
+  models/learning.py        Modelos Pydantic (perfil, sess√£o, atividade)
+  services/projection.py    Motor de performance, proje√ß√£o e an√°lise
+  services/storage.py       Store SQLite (transa√ß√µes, filtros, estat√≠sticas)
+  services/migrations.py    Schema e migra√ß√µes versionadas
+  services/migrate_json.py  Importador do antigo store.json
+  static/                   Dashboard web (index.html, style.css, app.js)
+  data/                     Banco SQLite local (ignorado no git)
+tests/                      Testes (pytest)
 ```
 
 ## Testes
