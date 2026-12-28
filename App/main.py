@@ -89,7 +89,7 @@ def index():
 
 @app.get("/api/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "banco": store.estatisticas()}
 
 
 @app.get("/api/referencia")
@@ -147,8 +147,28 @@ def get_vocabulario(uid: str = Query(DEFAULT_UID)):
 # rotas: sessões (aulas, revisões, autoestudo)
 # --------------------------------------------------------------------------- #
 @app.get("/api/sessoes")
-def listar_sessoes(uid: str = Query(DEFAULT_UID)):
-    return store.list_sessions(_uid(uid))
+def listar_sessoes(
+    uid: str = Query(DEFAULT_UID),
+    data_inicio: date | None = Query(None),
+    data_fim: date | None = Query(None),
+    tipo: str | None = Query(None),
+    limite: int | None = Query(None, ge=1, le=1000),
+    deslocamento: int = Query(0, ge=0),
+):
+    """Lista sessões do estudante com filtros opcionais e paginação."""
+    return store.list_sessions(
+        _uid(uid),
+        data_inicio=data_inicio.isoformat() if data_inicio else None,
+        data_fim=data_fim.isoformat() if data_fim else None,
+        tipo=tipo,
+        limite=limite,
+        deslocamento=deslocamento,
+    )
+
+
+@app.get("/api/sessoes/total")
+def total_sessoes(uid: str = Query(DEFAULT_UID)):
+    return {"total": store.count_sessions(_uid(uid))}
 
 
 @app.post("/api/sessoes", status_code=201)
@@ -175,9 +195,32 @@ def _com_percentual(registro: dict[str, Any]) -> dict[str, Any]:
     return registro
 
 
+@app.get("/api/atividades/total")
+def total_atividades(uid: str = Query(DEFAULT_UID)):
+    return {"total": store.count_activities(_uid(uid))}
+
+
 @app.get("/api/atividades")
-def listar_atividades(uid: str = Query(DEFAULT_UID)):
-    return [_com_percentual(dict(a)) for a in store.list_activities(_uid(uid))]
+def listar_atividades(
+    uid: str = Query(DEFAULT_UID),
+    data_inicio: date | None = Query(None),
+    data_fim: date | None = Query(None),
+    tipo: str | None = Query(None),
+    habilidade: str | None = Query(None),
+    limite: int | None = Query(None, ge=1, le=1000),
+    deslocamento: int = Query(0, ge=0),
+):
+    """Lista atividades do estudante com filtros opcionais e paginação."""
+    registros = store.list_activities(
+        _uid(uid),
+        data_inicio=data_inicio.isoformat() if data_inicio else None,
+        data_fim=data_fim.isoformat() if data_fim else None,
+        tipo=tipo,
+        habilidade=habilidade,
+        limite=limite,
+        deslocamento=deslocamento,
+    )
+    return [_com_percentual(dict(a)) for a in registros]
 
 
 @app.post("/api/atividades", status_code=201)
@@ -188,7 +231,7 @@ def criar_atividade(atividade: ActivityIn, uid: str = Query(DEFAULT_UID)):
     payload["id"] = uuid.uuid4().hex[:12]
     payload["hora"] = datetime.now().isoformat(timespec="seconds")
     payload = _com_percentual(payload)
-    return store.add_activity(_uid(uid), payload)
+    return _com_percentual(store.add_activity(_uid(uid), payload))
 
 
 @app.delete("/api/atividades/{activity_id}")
@@ -277,6 +320,7 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
     }
 
     sessions = []
+    activities = []
     for dia in range(0, 84):
         d = inicio + timedelta(days=dia)
         # 3 aulas por semana (seg, qua, sex) + autoestudo
@@ -324,7 +368,7 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
                 "duracao_min": 20 if hab in ("audicao", "leitura") else 15,
                 "notas": "",
             }
-            store.add_activity(uid, activities_demo)
+            activities.append(activities_demo)
         if dia in (27, 55, 78):
             sessions.append(
                 {
@@ -338,8 +382,7 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
                     "notas": "Prova simulada completa",
                 }
             )
-            store.add_activity(
-                uid,
+            activities.append(
                 {
                     "id": uuid.uuid4().hex[:12],
                     "hora": datetime.combine(d, datetime.now().time()).isoformat(timespec="seconds"),
@@ -352,21 +395,15 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
                     "acertos": int(60 + dia * 0.12),
                     "duracao_min": 90,
                     "notas": "",
-                },
+                }
             )
-    for s in sessions:
-        store.add_session(uid, s)
+    store.substituir_dados(uid, perfil, sessions, activities)
 
-    return {"ok": True, "sessoes": len(sessions), "uid": uid}
+    return {"ok": True, "sessoes": len(sessions), "atividades": len(activities), "uid": uid}
 
 
 @app.post("/api/reset")
 def resetar(uid: str = Query(DEFAULT_UID)):
     """Apaga todos os registros do estudante."""
-    uid = _uid(uid)
-    store.save_profile(uid, LearnerProfile().model_dump(mode="json"))
-    for s in store.list_sessions(uid):
-        store.delete_session(uid, s["id"])
-    for a in store.list_activities(uid):
-        store.delete_activity(uid, a["id"])
+    store.reset(_uid(uid))
     return {"ok": True}
