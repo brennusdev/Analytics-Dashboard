@@ -5,4 +5,6 @@ services:
       - "8000:8000"
     volumes:
       - ./App/data:/app/App/data
+    environment:
+      - DB_PATH=/app/App/data/dashboard.db
     restart: unless-stopped
