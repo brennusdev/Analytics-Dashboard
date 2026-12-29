@@ -91,6 +91,8 @@ body {
   background: var(--panel);
   color: var(--text);
   transition: all 0.15s ease;
+  text-decoration: none;
+  display: inline-block;
 }
 .btn:hover {
   border-color: var(--primary);
