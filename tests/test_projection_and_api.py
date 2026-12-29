@@ -302,3 +302,109 @@ def test_api_demo_e_reset(client):
 def test_api_perfil_invalido(client):
     resp = client.put("/api/perfil", json={"meta_hsk": 2, "nivel_inicial": 3})
     assert resp.status_code == 422
+# --------------------------------------------------------------------------- #
+# requisições avançadas (filtros, PATCH, export, backup, cache)
+# --------------------------------------------------------------------------- #
+def test_api_patch_perfil(client):
+    original = client.get("/api/perfil").json()
+    resp = client.patch("/api/perfil", json={"nome": "Bia", "minutos_semana": 420})
+    assert resp.status_code == 200
+    dados = resp.json()
+    assert dados["nome"] == "Bia"
+    assert dados["minutos_semana"] == 420
+    # campos não enviados permanecem
+    assert dados["meta_hsk"] == original["meta_hsk"]
+
+    # patch inválido (meta <= nível inicial) é recusado
+    invalido = client.patch("/api/perfil", json={"meta_hsk": 1, "nivel_inicial": 5})
+    assert invalido.status_code == 422
+    assert client.get("/api/perfil").json()["nome"] == "Bia"
+
+
+def test_api_filtros_sessoes_e_total(client):
+    for i in range(5):
+        client.post(
+            "/api/sessoes",
+            json={
+                "data": f"2026-01-{i + 1:02d}",
+                "tipo": "aula" if i % 2 == 0 else "revisao",
+                "duracao_min": 30,
+                "banda_hsk": 1,
+            },
+        )
+    todas = client.get("/api/sessoes").json()
+    assert len(todas) == 5
+    assert client.get("/api/sessoes/total").json()["total"] == 5
+
+    filtro_tipo = client.get("/api/sessoes?tipo=revisao").json()
+    assert len(filtro_tipo) == 2
+
+    periodo = client.get("/api/sessoes?data_inicio=2026-01-02&data_fim=2026-01-04").json()
+    assert [s["data"] for s in periodo] == ["2026-01-02", "2026-01-03", "2026-01-04"]
+
+    pagina = client.get("/api/sessoes?limite=2&deslocamento=3").json()
+    assert [s["data"] for s in pagina] == ["2026-01-04", "2026-01-05"]
+
+
+def test_api_filtros_atividades_e_total(client):
+    client.post("/api/atividades", json={"data": "2026-01-01", "habilidade": "vocabulario", "tipo": "exercicio", "itens": 10, "acertos": 8})
+    client.post("/api/atividades", json={"data": "2026-01-02", "habilidade": "audicao", "tipo": "teste", "itens": 10, "acertos": 5})
+    client.post("/api/atividades", json={"data": "2026-01-03", "habilidade": "audicao", "tipo": "exercicio", "itens": 10, "acertos": 9})
+
+    assert client.get("/api/atividades/total").json()["total"] == 3
+    assert len(client.get("/api/atividades?habilidade=audicao").json()) == 2
+    assert len(client.get("/api/atividades?tipo=teste").json()) == 1
+    assert len(client.get("/api/atividades?limite=1").json()) == 1
+
+
+def test_api_export_csv_e_json(client):
+    client.post("/api/sessoes", json={"data": "2026-02-01", "tipo": "aula", "duracao_min": 60, "conteudo": "Aula 1", "banda_hsk": 1})
+    client.post("/api/atividades", json={"data": "2026-02-01", "habilidade": "leitura", "titulo": "Leitura 1", "itens": 10, "acertos": 7, "banda_hsk": 1})
+
+    csv_resp = client.get("/api/export?formato=csv")
+    assert csv_resp.status_code == 200
+    assert "text/csv" in csv_resp.headers["content-type"]
+    assert "attachment" in csv_resp.headers["content-disposition"]
+    linhas = csv_resp.text.splitlines()
+    assert linhas[0].startswith("tipo_registro;id;data")
+    assert any(l.startswith("sessao;") for l in linhas)
+    assert any(l.startswith("atividade;") for l in linhas)
+
+    json_resp = client.get("/api/export?formato=json")
+    assert json_resp.status_code == 200
+    dados = json_resp.json()
+    assert dados["uid"] == "default"
+    assert len(dados["sessoes"]) == 1
+    assert len(dados["atividades"]) == 1
+
+
+def test_api_backup_e_restaurar(client):
+    client.post("/api/sessoes", json={"data": "2026-02-01", "duracao_min": 45})
+    backup = client.get("/api/backup")
+    assert backup.status_code == 200
+    snapshot = backup.json()
+    assert snapshot["schema_version"] >= 1
+    assert len(snapshot["sessions"]) == 1
+
+    # apaga tudo e restaura
+    client.post("/api/reset")
+    assert client.get("/api/dashboard").json()["resumo"]["aulas"] == 0
+
+    rest = client.post("/api/backup/restaurar", json=snapshot)
+    assert rest.status_code == 200
+    assert rest.json()["sessoes"] == 1
+    assert client.get("/api/dashboard").json()["resumo"]["aulas"] == 1
+
+
+def test_api_restaurar_backup_invalido(client):
+    assert client.post("/api/backup/restaurar", json={"sessions": "nao-e-lista"}).status_code == 422
+    assert client.post("/api/backup/restaurar", json={"perfil": {"meta_hsk": 1, "nivel_inicial": 6}}).status_code == 422
+
+
+def test_cache_invalida_apos_escrita(client):
+    p1 = client.get("/api/dashboard").json()
+    assert p1["resumo"]["aulas"] == 0
+    client.post("/api/sessoes", json={"data": date.today().isoformat(), "duracao_min": 60})
+    p2 = client.get("/api/dashboard").json()
+    assert p2["resumo"]["aulas"] == 1
+    assert p2["resumo"]["horas_estudo"] > p1["resumo"]["horas_estudo"]
