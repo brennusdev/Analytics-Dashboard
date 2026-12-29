@@ -11,14 +11,19 @@ Serve a API REST em /api e o dashboard web em /.
 
 from __future__ import annotations
 
+import copy
+import csv
+import io
+import json
+import threading
 import uuid
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from typing import Any
 
 from fastapi import FastAPI, HTTPException, Query
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import FileResponse, JSONResponse
+from fastapi.responses import FileResponse, JSONResponse, Response
 from fastapi.staticfiles import StaticFiles
 
 from App.models.learning import ActivityIn, LearnerProfile, SessionIn, WordAssessmentIn
@@ -60,6 +65,26 @@ def _uid(uid: str | None) -> str:
     return uid or DEFAULT_UID
 
 
+# --------------------------------------------------------------------------- #
+# cache leve do painel (invalida a cada escrita)
+# --------------------------------------------------------------------------- #
+_cache_paineis: dict[tuple[str, str | None], tuple[int, dict[str, Any]]] = {}
+_cache_lock = threading.Lock()
+
+
+def _invalidar_cache(uid: str | None = None) -> None:
+    with _cache_lock:
+        if uid is None:
+            _cache_paineis.clear()
+        else:
+            for chave in [k for k in _cache_paineis if k[0] == uid]:
+                _cache_paineis.pop(chave, None)
+
+
+def _versao_dados(uid: str) -> int:
+    return store.count_sessions(uid) + store.count_activities(uid)
+
+
 def _perfil_ou_padrao(uid: str) -> dict[str, Any]:
     perfil = store.get_profile(uid)
     if perfil is None:
@@ -68,12 +93,21 @@ def _perfil_ou_padrao(uid: str) -> dict[str, Any]:
 
 
 def _painel(uid: str, quando: date | None = None) -> dict[str, Any]:
-    return projection.gerar_painel(
+    chave = (uid, quando.isoformat() if quando else None)
+    versao = _versao_dados(uid)
+    with _cache_lock:
+        acerto = _cache_paineis.get(chave)
+        if acerto and acerto[0] == versao:
+            return copy.deepcopy(acerto[1])
+    painel = projection.gerar_painel(
         _perfil_ou_padrao(uid),
         store.list_sessions(uid),
         store.list_activities(uid),
         quando,
     )
+    with _cache_lock:
+        _cache_paineis[chave] = (versao, copy.deepcopy(painel))
+    return painel
 
 
 # --------------------------------------------------------------------------- #
@@ -120,7 +154,23 @@ def get_perfil(uid: str = Query(DEFAULT_UID)):
 def put_perfil(perfil: LearnerProfile, uid: str = Query(DEFAULT_UID)):
     dados = perfil.model_dump(mode="json")
     store.save_profile(_uid(uid), dados)
+    _invalidar_cache(_uid(uid))
     return dados
+
+
+@app.patch("/api/perfil")
+def patch_perfil(alteracoes: dict[str, Any], uid: str = Query(DEFAULT_UID)):
+    """Atualiza apenas os campos enviados do perfil (valida o resultado)."""
+    uid = _uid(uid)
+    atual = _perfil_ou_padrao(uid)
+    atual.update(alteracoes or {})
+    try:
+        validado = LearnerProfile(**atual).model_dump(mode="json")
+    except Exception as exc:  # validação Pydantic
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    store.save_profile(uid, validado)
+    _invalidar_cache(uid)
+    return validado
 
 
 @app.post("/api/perfil/vocabulario")
@@ -130,6 +180,7 @@ def registrar_vocabulario(avaliacao: WordAssessmentIn, uid: str = Query(DEFAULT_
     perfil["palavras_conhecidas"] = avaliacao.palavras_conhecidas
     perfil["data_avaliacao"] = (avaliacao.data or date.today()).isoformat()
     store.save_profile(uid, perfil)
+    _invalidar_cache(uid)
     return projection.progresso_vocabulario(
         perfil, store.list_sessions(uid), store.list_activities(uid)
     )
@@ -176,13 +227,16 @@ def criar_sessao(sessao: SessionIn, uid: str = Query(DEFAULT_UID)):
     payload = sessao.model_dump(mode="json")
     payload["id"] = uuid.uuid4().hex[:12]
     payload["hora"] = datetime.now().isoformat(timespec="seconds")
-    return store.add_session(_uid(uid), payload)
+    criada = store.add_session(_uid(uid), payload)
+    _invalidar_cache(_uid(uid))
+    return criada
 
 
 @app.delete("/api/sessoes/{session_id}")
 def remover_sessao(session_id: str, uid: str = Query(DEFAULT_UID)):
     if not store.delete_session(_uid(uid), session_id):
         raise HTTPException(status_code=404, detail="Sessão não encontrada.")
+    _invalidar_cache(_uid(uid))
     return {"removido": session_id}
 
 
@@ -231,13 +285,16 @@ def criar_atividade(atividade: ActivityIn, uid: str = Query(DEFAULT_UID)):
     payload["id"] = uuid.uuid4().hex[:12]
     payload["hora"] = datetime.now().isoformat(timespec="seconds")
     payload = _com_percentual(payload)
-    return _com_percentual(store.add_activity(_uid(uid), payload))
+    criada = _com_percentual(store.add_activity(_uid(uid), payload))
+    _invalidar_cache(_uid(uid))
+    return criada
 
 
 @app.delete("/api/atividades/{activity_id}")
 def remover_atividade(activity_id: str, uid: str = Query(DEFAULT_UID)):
     if not store.delete_activity(_uid(uid), activity_id):
         raise HTTPException(status_code=404, detail="Atividade não encontrada.")
+    _invalidar_cache(_uid(uid))
     return {"removido": activity_id}
 
 
@@ -287,13 +344,98 @@ def resumo(uid: str = Query(DEFAULT_UID), data: date | None = Query(None)):
 
 
 # --------------------------------------------------------------------------- #
+# rotas: exportação e backup
+# --------------------------------------------------------------------------- #
+@app.get("/api/export")
+def exportar(
+    uid: str = Query(DEFAULT_UID),
+    formato: str = Query("csv", pattern="^(csv|json)$"),
+    data_inicio: date | None = Query(None),
+    data_fim: date | None = Query(None),
+):
+    """Exporta sessões e atividades do estudante em CSV ou JSON."""
+    uid = _uid(uid)
+    filtros = {
+        "data_inicio": data_inicio.isoformat() if data_inicio else None,
+        "data_fim": data_fim.isoformat() if data_fim else None,
+    }
+    sessoes = store.list_sessions(uid, **filtros)
+    atividades = [_com_percentual(dict(a)) for a in store.list_activities(uid, **filtros)]
+
+    if formato == "json":
+        corpo = json.dumps(
+            {"uid": uid, "perfil": _perfil_ou_padrao(uid), "sessoes": sessoes, "atividades": atividades},
+            ensure_ascii=False,
+            indent=2,
+        )
+        return Response(
+            content=corpo,
+            media_type="application/json",
+            headers={"Content-Disposition": f'attachment; filename="dashboard-{uid}.json"'},
+        )
+
+    saida = io.StringIO()
+    escritor = csv.writer(saida, delimiter=";")
+    escritor.writerow(["tipo_registro", "id", "data", "hora", "tipo", "hab/conteudo", "itens", "acertos", "percentual", "duracao_min", "banda_hsk", "notas"])
+    for s in sessoes:
+        escritor.writerow([
+            "sessao", s["id"], s["data"], s["hora"], s["tipo"], s.get("conteudo", ""), "", "", "",
+            s["duracao_min"], s["banda_hsk"], s.get("notas", ""),
+        ])
+    for a in atividades:
+        escritor.writerow([
+            "atividade", a["id"], a["data"], a["hora"], a["tipo"], a.get("titulo", ""),
+            a["itens"], a["acertos"], a["percentual"], a["duracao_min"], a["banda_hsk"], a.get("notas", ""),
+        ])
+    return Response(
+        content=saida.getvalue(),
+        media_type="text/csv; charset=utf-8",
+        headers={"Content-Disposition": f'attachment; filename="dashboard-{uid}.csv"'},
+    )
+
+
+@app.get("/api/backup")
+def backup(uid: str = Query(DEFAULT_UID)):
+    """Baixa um snapshot do banco contendo apenas os dados do estudante."""
+    uid = _uid(uid)
+    conteudo = {
+        "exportado_em": datetime.now().isoformat(timespec="seconds"),
+        "schema_version": store.schema_version,
+        "uid": uid,
+        "perfil": _perfil_ou_padrao(uid),
+        "sessions": store.list_sessions(uid),
+        "activities": store.list_activities(uid),
+    }
+    return JSONResponse(
+        conteudo,
+        headers={"Content-Disposition": f'attachment; filename="backup-{uid}.json"'},
+    )
+
+
+@app.post("/api/backup/restaurar")
+def restaurar_backup(payload: dict[str, Any], uid: str = Query(DEFAULT_UID)):
+    """Restaura um snapshot gerado por /api/backup para o estudante."""
+    uid = _uid(uid)
+    perfil = payload.get("perfil") or {}
+    sessoes = payload.get("sessions") or []
+    atividades = payload.get("activities") or []
+    if not isinstance(sessoes, list) or not isinstance(atividades, list):
+        raise HTTPException(status_code=422, detail="Snapshot inválido.")
+    try:
+        perfil = LearnerProfile(**perfil).model_dump(mode="json")
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=f"Perfil inválido: {exc}") from exc
+    store.substituir_dados(uid, perfil, sessoes, atividades)
+    _invalidar_cache(uid)
+    return {"ok": True, "sessoes": len(sessoes), "atividades": len(atividades)}
+
+
+# --------------------------------------------------------------------------- #
 # rotas: dados de demonstração
 # --------------------------------------------------------------------------- #
 @app.post("/api/demo")
 def popular_demo(uid: str = Query(DEFAULT_UID)):
     """Gera 12 semanas de registros de exemplo que se encaixam na escala HSK de referência."""
-    from datetime import timedelta
-
     uid = _uid(uid)
     hoje = date.today()
     inicio = hoje - timedelta(days=83)
@@ -398,6 +540,7 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
                 }
             )
     store.substituir_dados(uid, perfil, sessions, activities)
+    _invalidar_cache(uid)
 
     return {"ok": True, "sessoes": len(sessions), "atividades": len(activities), "uid": uid}
 
@@ -406,4 +549,5 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
 def resetar(uid: str = Query(DEFAULT_UID)):
     """Apaga todos os registros do estudante."""
     store.reset(_uid(uid))
+    _invalidar_cache(_uid(uid))
     return {"ok": True}
