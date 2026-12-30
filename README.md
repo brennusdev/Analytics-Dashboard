@@ -51,25 +51,25 @@ docker compose up --build
 
 ## API
 
-| Método | Rota | Descrição |
-| --- | --- | --- |
-| GET | `/api/health` | Status + estatísticas do banco (tamanho, contagens, integridade) |
-| GET | `/api/dashboard` | Painel completo (resumo, projeção, análise) |
-| GET | `/api/projecao` | Curvas previsto × projetado × potencial máximo |
-| GET | `/api/analise` | Desempenho, consistência, diagnóstico e plano |
-| GET | `/api/resumo` | Totais de aulas, atividades, exercícios e horas |
-| GET | `/api/referencia` | Escala de referência HSK 3.0 |
-| GET / PUT | `/api/perfil` | Consultar / atualizar perfil |
-| POST | `/api/perfil/vocabulario` | Registrar vocabulário dominado |
-| GET / POST | `/api/sessoes` | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `limite`, `deslocamento`) / registrar sessão |
-| DELETE | `/api/sessoes/{id}` | Remover sessão |
-| GET | `/api/sessoes/total` | Total de sessões do estudante |
-| GET / POST | `/api/atividades` | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `habilidade`, `limite`, `deslocamento`) / registrar atividade |
-| DELETE | `/api/atividades/{id}` | Remover atividade |
-| GET | `/api/atividades/total` | Total de atividades do estudante |
-| GET | `/api/vocabulario` | Progresso de vocabulário vs. previsto |
-| POST | `/api/demo` | Popular 12 semanas de dados de exemplo |
-| POST | `/api/reset` | Apagar os registros do estudante |
+| Método     | Rota                      | Descrição                                                                                                        |
+| ---------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
+| GET        | `/api/health`             | Status + estatísticas do banco (tamanho, contagens, integridade)                                                 |
+| GET        | `/api/dashboard`          | Painel completo (resumo, projeção, análise)                                                                      |
+| GET        | `/api/projecao`           | Curvas previsto × projetado × potencial máximo                                                                   |
+| GET        | `/api/analise`            | Desempenho, consistência, diagnóstico e plano                                                                    |
+| GET        | `/api/resumo`             | Totais de aulas, atividades, exercícios e horas                                                                  |
+| GET        | `/api/referencia`         | Escala de referência HSK 3.0                                                                                     |
+| GET / PUT  | `/api/perfil`             | Consultar / atualizar perfil                                                                                     |
+| POST       | `/api/perfil/vocabulario` | Registrar vocabulário dominado                                                                                   |
+| GET / POST | `/api/sessoes`            | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `limite`, `deslocamento`) / registrar sessão                  |
+| DELETE     | `/api/sessoes/{id}`       | Remover sessão                                                                                                   |
+| GET        | `/api/sessoes/total`      | Total de sessões do estudante                                                                                    |
+| GET / POST | `/api/atividades`         | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `habilidade`, `limite`, `deslocamento`) / registrar atividade |
+| DELETE     | `/api/atividades/{id}`    | Remover atividade                                                                                                |
+| GET        | `/api/atividades/total`   | Total de atividades do estudante                                                                                 |
+| GET        | `/api/vocabulario`        | Progresso de vocabulário vs. previsto                                                                            |
+| POST       | `/api/demo`               | Popular 12 semanas de dados de exemplo                                                                           |
+| POST       | `/api/reset`              | Apagar os registros do estudante                                                                                 |
 
 Parâmetros opcionais: `uid` (identificador do estudante, padrão `default`) e
 `data` (data de referência para a projeção, formato `AAAA-MM-DD`).
@@ -78,12 +78,12 @@ Parâmetros opcionais: `uid` (identificador do estudante, padrão `default`) e
 
 SQLite em arquivo (`App/data/dashboard.db`; caminho configurável por `DB_PATH`).
 
-| Tabela | Conteúdo |
-| --- | --- |
-| `estudantes` | Perfil por `uid` (PK), com `CHECK` de faixas e `meta_hsk > nivel_inicial` |
-| `sessoes` | Aulas/sessões, FK `uid` → `estudantes` (`ON DELETE CASCADE`) |
-| `atividades` | Exercícios/atividades/testes, FK `uid` e `CHECK acertos <= itens` |
-| `schema_versoes` | Histórico das migrações aplicadas |
+| Tabela           | Conteúdo                                                                  |
+| ---------------- | ------------------------------------------------------------------------- |
+| `estudantes`     | Perfil por `uid` (PK), com `CHECK` de faixas e `meta_hsk > nivel_inicial` |
+| `sessoes`        | Aulas/sessões, FK `uid` → `estudantes` (`ON DELETE CASCADE`)              |
+| `atividades`     | Exercícios/atividades/testes, FK `uid` e `CHECK acertos <= itens`         |
+| `schema_versoes` | Histórico das migrações aplicadas                                         |
 
 - WAL + `foreign_keys` + `busy_timeout`: leituras não bloqueiam escritas e
   múltiplos processos podem compartilhar o arquivo.
