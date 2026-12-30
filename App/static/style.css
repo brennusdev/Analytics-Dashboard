@@ -115,6 +115,32 @@ body {
   transform: none;
 }
 
+/* Janela de análise */
+.period-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  flex-wrap: wrap;
+  padding: 12px 20px;
+  margin-bottom: 18px;
+}
+.period-copy {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.period-copy .label {
+  color: var(--text);
+  font-size: 13px;
+  font-weight: 700;
+}
+.period-tabs .tab {
+  padding: 6px 13px;
+  font-size: 12.5px;
+}
+
 /* Cards de resumo */
 .cards {
   display: grid;
@@ -246,7 +272,71 @@ body {
 }
 #chart-projecao {
   width: 100%;
+  height: 360px;
   display: block;
+  cursor: crosshair;
+}
+.chart-tooltip {
+  position: absolute;
+  pointer-events: none;
+  background: rgba(11, 18, 32, 0.95);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 8px 10px;
+  font-size: 12px;
+  line-height: 1.5;
+  box-shadow: var(--shadow);
+  white-space: nowrap;
+  z-index: 5;
+}
+.chart-tooltip strong {
+  display: block;
+  font-size: 12.5px;
+  margin-bottom: 2px;
+}
+.chart-tooltip .tip-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 16px;
+}
+.chart-tooltip .tip-dot {
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  margin-right: 5px;
+}
+
+/* Quantidade por tipo de estudo */
+.tipo-estudo {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
+  gap: 10px;
+}
+.tipo-estudo .tipo-card {
+  background: var(--bg-2);
+  border: 1px solid var(--border);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.tipo-estudo .tipo-card .tipo-label {
+  color: var(--muted);
+  font-size: 12px;
+}
+.tipo-estudo .tipo-card .tipo-value {
+  font-size: 22px;
+  font-weight: 800;
+  margin: 2px 0;
+}
+.tipo-estudo .tipo-card .tipo-foot {
+  color: var(--muted);
+  font-size: 11.5px;
+}
+.tipo-estudo .tipo-card.mais {
+  border-color: rgba(79, 140, 255, 0.45);
+}
+.tipo-estudo .tipo-card.menos {
+  border-color: rgba(251, 191, 36, 0.45);
 }
 .chart-summary {
   display: grid;
