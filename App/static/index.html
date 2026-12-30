@@ -28,6 +28,20 @@
     <!-- Resumo de performance -->
     <section id="cards" class="cards" aria-label="Resumo de performance"></section>
 
+    <!-- Janela de análise -->
+    <section class="panel period-bar">
+      <div class="period-copy">
+        <span class="label">Janela de análise</span>
+        <span class="muted" id="periodo-descricao">todos os registros desde o início dos estudos</span>
+      </div>
+      <div class="tabs period-tabs" role="group" aria-label="Período de análise">
+        <button class="tab active" data-periodo="tudo">Tudo</button>
+        <button class="tab" data-periodo="365">12 meses</button>
+        <button class="tab" data-periodo="90">90 dias</button>
+        <button class="tab" data-periodo="30">30 dias</button>
+      </div>
+    </section>
+
     <!-- Status da projeção -->
     <section class="panel status-panel">
       <div class="status-main">
@@ -54,7 +68,8 @@
         </div>
       </div>
       <div class="chart-wrap">
-        <canvas id="chart-projecao" height="360"></canvas>
+        <canvas id="chart-projecao"></canvas>
+        <div id="chart-tooltip" class="chart-tooltip hidden" role="status"></div>
       </div>
       <div id="chart-summary" class="chart-summary"></div>
     </section>
@@ -72,6 +87,12 @@
         <div id="potencial-tipos"></div>
       </section>
     </div>
+
+    <!-- Distribuição de atividades por tipo de estudo -->
+    <section class="panel">
+      <div class="panel-head"><h2>Quantidade de atividades por tipo de estudo</h2></div>
+      <div id="tipo-estudo" class="tipo-estudo"></div>
+    </section>
 
     <div class="grid-2">
       <!-- Painel de análise -->
