@@ -13,17 +13,22 @@ não é um aplicativo para estudar mandarim.
 
 - **Resumo de performance**: aulas, atividades, exercícios, testes, simulados,
   horas de estudo, desempenho médio e nível estimado.
+- **Janela de análise**: alterna entre todos os registros, 12 meses, 90 dias e
+  30 dias — os indicadores, o gráfico e os painéis recalculam para o período.
 - **Projeção em três curvas**: previsto (meta semanal), projetado (ritmo real
   ajustado por desempenho e consistência) e potencial máximo (teto até a
-  data-meta).
+  data-meta); o gráfico tem tooltip com os três valores por semana.
 - **Painel de análise**: desempenho por tipo de estudo (Vocabulário, Audição,
   Leitura, Escrita, Fala), tendência, consistência (dias ativos nos últimos
   28 dias, sequência), pontos fortes, riscos e recomendações.
+- **Quantidade por tipo de estudo** e **potencial máximo por tipo**: lacuna
+  até o teto (ponderada pelo peso de cada tipo) e a habilidade prioritária.
 - **Previsão de níveis** e **plano semanal sugerido** (tempo redistribuído para
-  os tipos de estudo com pior desempenho).
-- **Registro** de sessões (aula, revisão, autoestudo, simulada), atividades
-  (exercício, atividade, teste, simulada) e perfil (meta semanal, nível-alvo,
-  vocabulário dominado, tetos de desenvolvimento).
+  os tipos de estudo com pior desempenho, com a situação de cada tipo).
+- **Registro, edição e remoção** de sessões (aula, revisão, autoestudo, simulada),
+  atividades (exercício, atividade, teste, simulada) e perfil (meta semanal,
+  nível-alvo, vocabulário dominado, tetos de desenvolvimento).
+- **Exportação** em CSV/JSON, **backup** e restauração do snapshot do estudante.
 - **Dados de demonstração** (12 semanas) para explorar o dashboard.
 
 ## Escala de referência (HSK 3.0)
@@ -53,26 +58,35 @@ docker compose up --build
 
 | Método     | Rota                      | Descrição                                                                                                        |
 | ---------- | ------------------------- | ---------------------------------------------------------------------------------------------------------------- |
-| GET        | `/api/health`             | Status + estatísticas do banco (tamanho, contagens, integridade)                                                 |
-| GET        | `/api/dashboard`          | Painel completo (resumo, projeção, análise)                                                                      |
+| GET        | `/api/health`             | Status + estatísticas do banco (tamanho, contagens, integridade, `quick_check`)                                  |
+| GET        | `/api/dashboard`          | Painel completo (resumo, projeção, análise); aceita `periodo=30\|90\|365\|tudo`                                   |
 | GET        | `/api/projecao`           | Curvas previsto × projetado × potencial máximo                                                                   |
 | GET        | `/api/analise`            | Desempenho, consistência, diagnóstico e plano                                                                    |
-| GET        | `/api/resumo`             | Totais de aulas, atividades, exercícios e horas                                                                  |
+| GET        | `/api/resumo`             | Totais de aulas, atividades, exercícios, horas e distribuição por tipo de estudo                                 |
 | GET        | `/api/referencia`         | Escala de referência HSK 3.0                                                                                     |
 | GET / PUT  | `/api/perfil`             | Consultar / atualizar perfil                                                                                     |
+| PATCH      | `/api/perfil`             | Atualização parcial do perfil (valida o objeto resultante)                                                       |
 | POST       | `/api/perfil/vocabulario` | Registrar vocabulário dominado                                                                                   |
-| GET / POST | `/api/sessoes`            | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `limite`, `deslocamento`) / registrar sessão                  |
+| GET        | `/api/sessoes`            | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `limite`, `deslocamento`, `ordem=asc\|desc`)                  |
+| POST       | `/api/sessoes`            | Registrar sessão                                                                                                 |
+| PATCH      | `/api/sessoes/{id}`       | Atualização parcial de uma sessão                                                                                |
 | DELETE     | `/api/sessoes/{id}`       | Remover sessão                                                                                                   |
 | GET        | `/api/sessoes/total`      | Total de sessões do estudante                                                                                    |
-| GET / POST | `/api/atividades`         | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `habilidade`, `limite`, `deslocamento`) / registrar atividade |
+| GET        | `/api/atividades`         | Listar (filtros `data_inicio`, `data_fim`, `tipo`, `habilidade`, `limite`, `deslocamento`, `ordem=asc\|desc`)    |
+| POST       | `/api/atividades`         | Registrar atividade                                                                                              |
+| PATCH      | `/api/atividades/{id}`    | Atualização parcial de uma atividade                                                                             |
 | DELETE     | `/api/atividades/{id}`    | Remover atividade                                                                                                |
 | GET        | `/api/atividades/total`   | Total de atividades do estudante                                                                                 |
 | GET        | `/api/vocabulario`        | Progresso de vocabulário vs. previsto                                                                            |
+| GET        | `/api/export`             | Exportar sessões e atividades em `csv` ou `json`                                                                 |
+| GET        | `/api/backup`             | Snapshot JSON do estudante                                                                                       |
+| POST       | `/api/backup/restaurar`   | Restaurar um snapshot                                                                                            |
 | POST       | `/api/demo`               | Popular 12 semanas de dados de exemplo                                                                           |
 | POST       | `/api/reset`              | Apagar os registros do estudante                                                                                 |
 
-Parâmetros opcionais: `uid` (identificador do estudante, padrão `default`) e
-`data` (data de referência para a projeção, formato `AAAA-MM-DD`).
+Parâmetros opcionais: `uid` (identificador do estudante, padrão `default`),
+`data` (data de referência para a projeção, formato `AAAA-MM-DD`) e `periodo`
+(`30`, `90`, `365` ou `tudo`). Origens do CORS configuráveis por `CORS_ORIGINS`.
 
 ## Banco de dados
 
@@ -87,10 +101,12 @@ SQLite em arquivo (`App/data/dashboard.db`; caminho configurável por `DB_PATH`)
 
 - WAL + `foreign_keys` + `busy_timeout`: leituras não bloqueiam escritas e
   múltiplos processos podem compartilhar o arquivo.
-- Transações `BEGIN IMMEDIATE` para operações compostas (ex.: `/api/demo` grava
-  perfil + sessões + atividades de uma vez).
+- Transações `BEGIN IMMEDIATE` para operações compostas (ex.: `/api/demo` e
+  `/api/backup/restaurar` gravam perfil + sessões + atividades de uma vez, com
+  rollback completo em caso de erro).
 - Índices em `(uid, data)`, `(uid, tipo)` e `(uid, habilidade)`.
 - Migrações versionadas (`PRAGMA user_version`, em `App/services/migrations.py`).
+- Cache leve do painel com invalidação por escrita e chave por banco.
 - Importação do antigo JSON: `python -m App.services.migrate_json`.
 
 ## Estrutura
