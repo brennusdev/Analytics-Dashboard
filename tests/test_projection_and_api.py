@@ -407,4 +407,103 @@ def test_cache_invalida_apos_escrita(client):
     client.post("/api/sessoes", json={"data": date.today().isoformat(), "duracao_min": 60})
     p2 = client.get("/api/dashboard").json()
     assert p2["resumo"]["aulas"] == 1
-    assert p2["resumo"]["horas_estudo"] > p1["resumo"]["horas_estudo"]
+    assert p2["resumo"]["horas_estudo"] > p1["resumo"]["horas_estudo"]# --------------------------------------------------------------------------- #
+# período, PATCH de registros, indicadores por tipo de estudo
+# --------------------------------------------------------------------------- #
+def test_nova_periodo_filtra_dashboard(client):
+    # registros antigos (fora de 90/30 dias) e recentes
+    client.post("/api/sessoes", json={"data": (date.today() - timedelta(days=200)).isoformat(), "duracao_min": 60})
+    client.post("/api/sessoes", json={"data": (date.today() - timedelta(days=10)).isoformat(), "duracao_min": 60})
+
+    completo = client.get("/api/dashboard").json()
+    assert completo["resumo"]["aulas"] == 2
+    assert completo["_periodo"] == "tudo"
+
+    janela = client.get("/api/dashboard?periodo=30").json()
+    assert janela["resumo"]["aulas"] == 1
+    assert janela["_periodo"] == "30"
+    assert janela["_janela_inicio"] is not None
+
+    anual = client.get("/api/dashboard?periodo=365").json()
+    assert anual["resumo"]["aulas"] == 2
+
+    invalido = client.get("/api/dashboard?periodo=7")
+    assert invalido.status_code == 422
+
+
+def test_resumo_por_tipo_de_estudo():
+    painel = projection.gerar_painel(_perfil(), _sessoes_em_dia(), _atividades(), HOJE)
+    por_tipo = painel["resumo"]["por_tipo_estudo"]
+    assert set(por_tipo) == {"vocabulario", "audicao", "leitura", "escrita", "fala"}
+    assert sum(por_tipo.values()) == painel["resumo"]["atividades"]
+    assert painel["resumo"]["tipo_mais_estudado"] in por_tipo
+    assert painel["resumo"]["tipo_menos_estudado"] in por_tipo
+
+
+def test_potencial_lacuna_ponderada_e_prioridade():
+    painel = projection.gerar_painel(_perfil(), _sessoes_em_dia(), _atividades(), HOJE)
+    potencial = painel["potencial"]
+    assert 0 <= potencial["lacuna_ponderada"] <= 100
+    prioridade = potencial["habilidade_prioritaria"]
+    if prioridade is not None:
+        assert prioridade["rotulo"]
+        assert prioridade["desempenho"] is not None
+        desemp = painel["desempenho"]["por_habilidade"][prioridade["habilidade"]]["percentual"]
+        assert prioridade["desempenho"] == desemp
+
+
+def test_diagnostico_aponta_tipo_mais_fraco():
+    painel = projection.gerar_painel(_perfil(), _sessoes_em_dia(), _atividades(), HOJE)
+    texto = " ".join(painel["diagnostico"]["pontos_fortes"])
+    assert "mais fraco" in texto
+
+
+def test_api_patch_sessao(client):
+    s = client.post(
+        "/api/sessoes",
+        json={"data": "2026-03-10", "tipo": "aula", "duracao_min": 60, "conteudo": "Aula"},
+    ).json()
+    r = client.patch(f"/api/sessoes/{s['id']}", json={"duracao_min": 45, "conteudo": "Aula revisada"})
+    assert r.status_code == 200
+    assert r.json()["duracao_min"] == 45
+    assert r.json()["conteudo"] == "Aula revisada"
+    assert r.json()["hora"] == s["hora"]
+
+    # validação: duração fora da faixa e campo desconhecido
+    assert client.patch(f"/api/sessoes/{s['id']}", json={"duracao_min": 999}).status_code == 422
+    assert client.patch(f"/api/sessoes/{s['id']}", json={"foo": "bar"}).status_code == 422
+    # inexistente
+    assert client.patch("/api/sessoes/naoexiste", json={"duracao_min": 60}).status_code == 404
+
+    # o painel reflete a alteração (cache invalidado)
+    painel = client.get("/api/dashboard").json()
+    assert painel["resumo"]["minutos_aula"] == 45
+    assert painel["resumo"]["aulas"] == 1
+
+
+def test_api_patch_atividade(client):
+    a = client.post(
+        "/api/atividades",
+        json={"data": "2026-03-10", "habilidade": "leitura", "itens": 10, "acertos": 5},
+    ).json()
+    r = client.patch(f"/api/atividades/{a['id']}", json={"itens": 20, "acertos": 18})
+    assert r.status_code == 200
+    assert r.json()["percentual"] == 90.0
+
+    assert client.patch(f"/api/atividades/{a['id']}", json={"acertos": 30}).status_code == 422
+    assert client.patch(f"/api/atividades/{a['id']}", json={"habilidade": "invalida"}).status_code == 422
+    assert client.patch("/api/atividades/naoexiste", json={"itens": 20}).status_code == 404
+
+    painel = client.get("/api/dashboard").json()
+    assert painel["desempenho"]["percentual"] == 90.0
+
+
+def test_api_ordem_descendente(client):
+    for i in range(3):
+        client.post("/api/sessoes", json={"data": f"2026-04-0{i + 1}", "duracao_min": 30})
+    asc = client.get("/api/sessoes").json()
+    assert [s["data"] for s in asc] == ["2026-04-01", "2026-04-02", "2026-04-03"]
+    desc = client.get("/api/sessoes?ordem=desc").json()
+    assert [s["data"] for s in desc] == ["2026-04-03", "2026-04-02", "2026-04-01"]
+    semana = client.get("/api/sessoes?limite=2&deslocamento=0&ordem=desc").json()
+    assert [s["data"] for s in semana] == ["2026-04-03", "2026-04-02"]
