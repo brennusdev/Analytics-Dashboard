@@ -268,4 +268,56 @@ def test_estatisticas(store):
     assert st["sessoes"] == 1
     assert st["atividades"] == 1
     assert st["integridade_ok"] is True
-    assert st["tamanho_bytes"] > 0
+    assert st["tamanho_bytes"] > 0# --------------------------------------------------------------------------- #
+# atualização / ordenação / atomicidade
+# --------------------------------------------------------------------------- #
+def test_update_sessao_e_atividade(store):
+    store.save_profile("u1", _perfil())
+    s = store.add_session("u1", {"data": "2026-02-01", "duracao_min": 60, "conteudo": "Aula"})
+    atualizada = store.update_session("u1", s["id"], {"duracao_min": 45})
+    assert atualizada is not None and atualizada["duracao_min"] == 45
+    assert atualizada["hora"] == s["hora"]
+    assert store.update_session("u1", "naoexiste", {"duracao_min": 45}) is None
+
+    a = store.add_activity("u1", {"itens": 10, "acertos": 5})
+    nova = store.update_activity("u1", a["id"], {"itens": 20, "acertos": 18})
+    assert nova is not None and nova["acertos"] == 18
+    with pytest.raises(ValueError):
+        store.update_activity("u1", a["id"], {"acertos": 30})
+    assert store.update_activity("u1", "naoexiste", {"itens": 20}) is None
+
+
+def test_listas_ordenadas_desc(store):
+    store.save_profile("u1", _perfil())
+    for i in range(3):
+        store.add_session("u1", {"data": f"2026-02-0{i + 1}", "duracao_min": 30})
+        store.add_activity("u1", {"data": f"2026-02-0{i + 1}", "itens": 10, "acertos": 7})
+    assert [s["data"] for s in store.list_sessions("u1", ordem="desc")] == [
+        "2026-02-03", "2026-02-02", "2026-02-01"
+    ]
+    assert [a["data"] for a in store.list_activities("u1", ordem="desc")] == [
+        "2026-02-03", "2026-02-02", "2026-02-01"
+    ]
+
+
+def test_substituir_dados_faz_rollback_em_falha(store):
+    store.save_profile("u1", _perfil())
+    store.add_session("u1", {"id": "antiga", "duracao_min": 60})
+    # a segunda sessão é inválida (tipo inexistente): tudo deve voltar atrás
+    with pytest.raises(sqlite3.IntegrityError):
+        store.substituir_dados(
+            "u1",
+            _perfil(nome="Novo"),
+            [{"id": "nova", "duracao_min": 45}, {"id": "ruim", "tipo": "invalido", "duracao_min": 30}],
+            [],
+        )
+    assert [s["id"] for s in store.list_sessions("u1")] == ["antiga"]
+    assert store.get_profile("u1")["nome"] == "Ana"
+
+
+def test_has_profile(store):
+    assert store.has_profile("u1") is False
+    store.save_profile("u1", _perfil())
+    assert store.has_profile("u1") is True
+    store.reset("u1")
+    assert store.has_profile("u1") is False
