@@ -153,6 +153,14 @@ class Store:
         }
         return perfil
 
+    def has_profile(self, uid: str) -> bool:
+        """Indica se o estudante tem perfil salvo (usado na versão do cache)."""
+        with self._tx(write=False):
+            row = self._conn.execute(
+                "SELECT 1 FROM estudantes WHERE uid = ?", (uid,)
+            ).fetchone()
+        return row is not None
+
     def get_profile(self, uid: str) -> dict[str, Any] | None:
         with self._tx(write=False):
             row = self._conn.execute(
@@ -163,7 +171,7 @@ class Store:
         perfil = self._perfil_para_dict(row)
         return perfil
 
-    def save_profile(self, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _valor_perfil(self, uid: str, payload: dict[str, Any]) -> tuple[dict[str, Any], list[str]]:
         dados = {**_PERFIL_DEFAULTS, **(payload or {})}
         potenciais = dados["potenciais"]
         if isinstance(potenciais, (str, bytes)):
@@ -180,31 +188,7 @@ class Store:
             "data_avaliacao": _dt(dados["data_avaliacao"]) if dados.get("data_avaliacao") else None,
             "potenciais": json.dumps(potenciais or {}, ensure_ascii=False),
         }
-        with self._tx():
-            self._conn.execute(
-                """
-                INSERT INTO estudantes (
-                    uid, nome, iniciou_em, meta_hsk, nivel_inicial, minutos_semana,
-                    horas_por_aula, palavras_conhecidas, data_avaliacao, potenciais
-                ) VALUES (
-                    :uid, :nome, :iniciou_em, :meta_hsk, :nivel_inicial, :minutos_semana,
-                    :horas_por_aula, :palavras_conhecidas, :data_avaliacao, :potenciais
-                )
-                ON CONFLICT(uid) DO UPDATE SET
-                    nome = excluded.nome,
-                    iniciou_em = excluded.iniciou_em,
-                    meta_hsk = excluded.meta_hsk,
-                    nivel_inicial = excluded.nivel_inicial,
-                    minutos_semana = excluded.minutos_semana,
-                    horas_por_aula = excluded.horas_por_aula,
-                    palavras_conhecidas = excluded.palavras_conhecidas,
-                    data_avaliacao = excluded.data_avaliacao,
-                    potenciais = excluded.potenciais,
-                    atualizado_em = strftime('%Y-%m-%dT%H:%M:%S', 'now')
-                """,
-                valores,
-            )
-        return {
+        saida = {
             "nome": valores["nome"],
             "iniciou_em": valores["iniciou_em"],
             "meta_hsk": valores["meta_hsk"],
@@ -215,16 +199,48 @@ class Store:
             "data_avaliacao": valores["data_avaliacao"],
             "potenciais": potenciais,
         }
+        return valores, saida  # type: ignore[return-value]
+
+    def _upsert_perfil(self, conn: sqlite3.Connection, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
+        valores, saida = self._valor_perfil(uid, payload)
+        conn.execute(
+            """
+            INSERT INTO estudantes (
+                uid, nome, iniciou_em, meta_hsk, nivel_inicial, minutos_semana,
+                horas_por_aula, palavras_conhecidas, data_avaliacao, potenciais
+            ) VALUES (
+                :uid, :nome, :iniciou_em, :meta_hsk, :nivel_inicial, :minutos_semana,
+                :horas_por_aula, :palavras_conhecidas, :data_avaliacao, :potenciais
+            )
+            ON CONFLICT(uid) DO UPDATE SET
+                nome = excluded.nome,
+                iniciou_em = excluded.iniciou_em,
+                meta_hsk = excluded.meta_hsk,
+                nivel_inicial = excluded.nivel_inicial,
+                minutos_semana = excluded.minutos_semana,
+                horas_por_aula = excluded.horas_por_aula,
+                palavras_conhecidas = excluded.palavras_conhecidas,
+                data_avaliacao = excluded.data_avaliacao,
+                potenciais = excluded.potenciais,
+                atualizado_em = strftime('%Y-%m-%dT%H:%M:%S', 'now')
+            """,
+            valores,
+        )
+        return saida
+
+    def save_profile(self, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
+        with self._tx():
+            return self._upsert_perfil(self._conn, uid, payload)
 
     # ------------------------------------------------------------------ #
     # sessões
     # ------------------------------------------------------------------ #
-    def _sessao_para_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+    def _sessao_para_dict(self, row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         return {
             "id": row["id"],
             "uid": row["uid"],
             "data": row["data"],
-            "hora": row["hora"],
+            "hora": row.get("hora") if isinstance(row, dict) else row["hora"],
             "tipo": row["tipo"],
             "duracao_min": row["duracao_min"],
             "conteudo": row["conteudo"],
@@ -240,6 +256,7 @@ class Store:
         tipo: str | None = None,
         limite: int | None = None,
         deslocamento: int = 0,
+        ordem: str = "asc",
     ) -> list[dict[str, Any]]:
         sql = "SELECT * FROM sessoes WHERE uid = ?"
         params: list[Any] = [uid]
@@ -252,7 +269,7 @@ class Store:
         if tipo:
             sql += " AND tipo = ?"
             params.append(tipo)
-        sql += " ORDER BY data, id"
+        sql += " ORDER BY data DESC, id DESC" if ordem == "desc" else " ORDER BY data, id"
         if limite is not None:
             sql += " LIMIT ? OFFSET ?"
             params.extend([int(limite), int(deslocamento)])
@@ -260,7 +277,7 @@ class Store:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._sessao_para_dict(r) for r in rows]
 
-    def add_session(self, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _insert_session(self, conn: sqlite3.Connection, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
         dados = {**_SESSAO_DEFAULTS, **(payload or {})}
         sessao = {
             "id": dados.get("id") or _novo_id(),
@@ -273,16 +290,55 @@ class Store:
             "banda_hsk": int(dados.get("banda_hsk") or 1),
             "notas": str(dados.get("notas") or ""),
         }
+        self._garantir_estudante(conn, uid)
+        conn.execute(
+            """
+            INSERT INTO sessoes (id, uid, data, hora, tipo, duracao_min, conteudo, banda_hsk, notas)
+            VALUES (:id, :uid, :data, :hora, :tipo, :duracao_min, :conteudo, :banda_hsk, :notas)
+            """,
+            sessao,
+        )
+        return self._sessao_para_dict(sessao)  # type: ignore[arg-type]
+
+    def add_session(self, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._tx():
-            self._garantir_estudante(self._conn, uid)
+            return self._insert_session(self._conn, uid, payload)
+
+    def update_session(self, uid: str, session_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """Atualiza uma sessão existente (somente os campos enviados)."""
+        atual = self._get_session(uid, session_id)
+        if atual is None:
+            return None
+        dados = {**atual, **(payload or {})}
+        valores = {
+            "id": session_id,
+            "uid": uid,
+            "data": _dt(dados.get("data") or atual["data"]),
+            "hora": atual.get("hora"),
+            "tipo": dados["tipo"],
+            "duracao_min": int(dados["duracao_min"]),
+            "conteudo": str(dados.get("conteudo") or ""),
+            "banda_hsk": int(dados.get("banda_hsk") or 1),
+            "notas": str(dados.get("notas") or ""),
+        }
+        with self._tx():
             self._conn.execute(
                 """
-                INSERT INTO sessoes (id, uid, data, hora, tipo, duracao_min, conteudo, banda_hsk, notas)
-                VALUES (:id, :uid, :data, :hora, :tipo, :duracao_min, :conteudo, :banda_hsk, :notas)
+                UPDATE sessoes
+                   SET data = :data, tipo = :tipo, duracao_min = :duracao_min,
+                       conteudo = :conteudo, banda_hsk = :banda_hsk, notas = :notas
+                 WHERE uid = :uid AND id = :id
                 """,
-                sessao,
+                valores,
             )
-        return self._sessao_para_dict(sessao)  # type: ignore[arg-type]
+        return self._sessao_para_dict(valores)  # type: ignore[arg-type]
+
+    def _get_session(self, uid: str, session_id: str) -> dict[str, Any] | None:
+        with self._tx(write=False):
+            row = self._conn.execute(
+                "SELECT * FROM sessoes WHERE uid = ? AND id = ?", (uid, session_id)
+            ).fetchone()
+        return self._sessao_para_dict(row) if row is not None else None
 
     def delete_session(self, uid: str, session_id: str) -> bool:
         with self._tx():
@@ -301,12 +357,12 @@ class Store:
     # ------------------------------------------------------------------ #
     # atividades
     # ------------------------------------------------------------------ #
-    def _atividade_para_dict(self, row: sqlite3.Row) -> dict[str, Any]:
+    def _atividade_para_dict(self, row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         return {
             "id": row["id"],
             "uid": row["uid"],
             "data": row["data"],
-            "hora": row["hora"],
+            "hora": row.get("hora") if isinstance(row, dict) else row["hora"],
             "tipo": row["tipo"],
             "habilidade": row["habilidade"],
             "titulo": row["titulo"],
@@ -326,6 +382,7 @@ class Store:
         habilidade: str | None = None,
         limite: int | None = None,
         deslocamento: int = 0,
+        ordem: str = "asc",
     ) -> list[dict[str, Any]]:
         sql = "SELECT * FROM atividades WHERE uid = ?"
         params: list[Any] = [uid]
@@ -341,7 +398,7 @@ class Store:
         if habilidade:
             sql += " AND habilidade = ?"
             params.append(habilidade)
-        sql += " ORDER BY data, id"
+        sql += " ORDER BY data DESC, id DESC" if ordem == "desc" else " ORDER BY data, id"
         if limite is not None:
             sql += " LIMIT ? OFFSET ?"
             params.extend([int(limite), int(deslocamento)])
@@ -349,7 +406,7 @@ class Store:
             rows = self._conn.execute(sql, params).fetchall()
         return [self._atividade_para_dict(r) for r in rows]
 
-    def add_activity(self, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
+    def _insert_activity(self, conn: sqlite3.Connection, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
         dados = {**_ATIVIDADE_DEFAULTS, **(payload or {})}
         atividade = {
             "id": dados.get("id") or _novo_id(),
@@ -365,21 +422,68 @@ class Store:
             "duracao_min": int(dados.get("duracao_min") or 0),
             "notas": str(dados.get("notas") or ""),
         }
+        self._garantir_estudante(conn, uid)
+        conn.execute(
+            """
+            INSERT INTO atividades (
+                id, uid, data, hora, tipo, habilidade, titulo, banda_hsk,
+                itens, acertos, duracao_min, notas
+            ) VALUES (
+                :id, :uid, :data, :hora, :tipo, :habilidade, :titulo, :banda_hsk,
+                :itens, :acertos, :duracao_min, :notas
+            )
+            """,
+            atividade,
+        )
+        return self._atividade_para_dict(atividade)  # type: ignore[arg-type]
+
+    def add_activity(self, uid: str, payload: dict[str, Any]) -> dict[str, Any]:
         with self._tx():
-            self._garantir_estudante(self._conn, uid)
+            return self._insert_activity(self._conn, uid, payload)
+
+    def update_activity(self, uid: str, activity_id: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+        """Atualiza uma atividade existente (somente os campos enviados)."""
+        atual = self._get_activity(uid, activity_id)
+        if atual is None:
+            return None
+        dados = {**atual, **(payload or {})}
+        itens = int(dados["itens"])
+        acertos = int(dados.get("acertos") or 0)
+        if acertos > itens:
+            raise ValueError("Acertos não podem exceder o número de itens.")
+        valores = {
+            "id": activity_id,
+            "uid": uid,
+            "data": _dt(dados.get("data") or atual["data"]),
+            "hora": atual.get("hora"),
+            "tipo": dados["tipo"],
+            "habilidade": dados["habilidade"],
+            "titulo": str(dados.get("titulo") or ""),
+            "banda_hsk": int(dados.get("banda_hsk") or 1),
+            "itens": itens,
+            "acertos": acertos,
+            "duracao_min": int(dados.get("duracao_min") or 0),
+            "notas": str(dados.get("notas") or ""),
+        }
+        with self._tx():
             self._conn.execute(
                 """
-                INSERT INTO atividades (
-                    id, uid, data, hora, tipo, habilidade, titulo, banda_hsk,
-                    itens, acertos, duracao_min, notas
-                ) VALUES (
-                    :id, :uid, :data, :hora, :tipo, :habilidade, :titulo, :banda_hsk,
-                    :itens, :acertos, :duracao_min, :notas
-                )
+                UPDATE atividades
+                   SET data = :data, tipo = :tipo, habilidade = :habilidade,
+                       titulo = :titulo, banda_hsk = :banda_hsk, itens = :itens,
+                       acertos = :acertos, duracao_min = :duracao_min, notas = :notas
+                 WHERE uid = :uid AND id = :id
                 """,
-                atividade,
+                valores,
             )
-        return self._atividade_para_dict(atividade)  # type: ignore[arg-type]
+        return self._atividade_para_dict(valores)  # type: ignore[arg-type]
+
+    def _get_activity(self, uid: str, activity_id: str) -> dict[str, Any] | None:
+        with self._tx(write=False):
+            row = self._conn.execute(
+                "SELECT * FROM atividades WHERE uid = ? AND id = ?", (uid, activity_id)
+            ).fetchone()
+        return self._atividade_para_dict(row) if row is not None else None
 
     def delete_activity(self, uid: str, activity_id: str) -> bool:
         with self._tx():
@@ -418,14 +522,16 @@ class Store:
 
         Usado pelo `/api/demo` e pelo importador de store.json.
         """
+        # Tudo numa única transação: um erro no meio faz rollback de tudo
+        # (perfil, sessões e atividades), sem deixar o estudante pela metade.
         with self._tx():
             self._conn.execute("DELETE FROM sessoes WHERE uid = ?", (uid,))
             self._conn.execute("DELETE FROM atividades WHERE uid = ?", (uid,))
-        self.save_profile(uid, perfil)
-        for sessao in sessoes:
-            self.add_session(uid, sessao)
-        for atividade in atividades:
-            self.add_activity(uid, atividade)
+            self._upsert_perfil(self._conn, uid, perfil)
+            for sessao in sessoes:
+                self._insert_session(self._conn, uid, sessao)
+            for atividade in atividades:
+                self._insert_activity(self._conn, uid, atividade)
         return {"sessoes": len(sessoes), "atividades": len(atividades)}
 
     def estatisticas(self) -> dict[str, Any]:
@@ -440,6 +546,7 @@ class Store:
             ).fetchone()["n"]
             fk = self._conn.execute("PRAGMA foreign_key_check").fetchall()
             journal = self._conn.execute("PRAGMA journal_mode").fetchone()[0]
+            rapida = self._conn.execute("PRAGMA quick_check").fetchone()[0]
         tam = self.path.stat().st_size if self.path.exists() else 0
         return {
             "banco": str(self.path),
@@ -450,6 +557,7 @@ class Store:
             "schema_version": self.schema_version,
             "journal_mode": journal,
             "integridade_ok": len(fk) == 0,
+            "quick_check": rapida,
         }
 
 
