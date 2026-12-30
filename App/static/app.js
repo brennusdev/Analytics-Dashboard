@@ -4,7 +4,21 @@
  */
 
 const API = "/api";
-const state = { painel: null, perfil: null, sessoes: [], atividades: [] };
+const state = {
+  painel: null,
+  perfil: null,
+  sessoes: [],
+  atividades: [],
+  periodo: "tudo",
+};
+
+const SKILL_LABELS = {
+  vocabulario: "Vocabulário",
+  audicao: "Audição",
+  leitura: "Leitura",
+  escrita: "Escrita",
+  fala: "Fala",
+};
 
 /* ----------------------------- utilidades ----------------------------- */
 const $ = (sel) => document.querySelector(sel);
@@ -96,8 +110,9 @@ function hojeISO() {
 /* ----------------------------- carregamento ----------------------------- */
 async function carregarTudo() {
   try {
+    const query = state.periodo && state.periodo !== "tudo" ? `?periodo=${encodeURIComponent(state.periodo)}` : "";
     const [painel, perfil, sessoes, atividades] = await Promise.all([
-      api("/dashboard"),
+      api(`/dashboard${query}`),
       api("/perfil"),
       api("/sessoes"),
       api("/atividades"),
@@ -121,6 +136,7 @@ function renderizar() {
   renderChartSummary(p);
   renderDesempenhoTipos(p);
   renderPotencialTipos(p);
+  renderTipoEstudo(p);
   renderAnalise(p);
   renderPrevisao(p);
   renderPlano(p);
@@ -202,6 +218,8 @@ function renderStatus(p) {
 }
 
 /* ------------------------------- gráfico ------------------------------ */
+let chartGeom = null;
+
 function desenharGrafico(p) {
   const canvas = $("#chart-projecao");
   const wrap = canvas.parentElement;
@@ -219,6 +237,7 @@ function desenharGrafico(p) {
   const previsto = series.previsto || [];
   const projetado = series.projetado || [];
   const potencial = series.potencial || [];
+  chartGeom = null;
   if (!previsto.length) return;
 
   const padL = 56,
@@ -231,6 +250,7 @@ function desenharGrafico(p) {
   const n = previsto.length;
   const xOf = (i) => padL + (n === 1 ? cw / 2 : (i / (n - 1)) * cw);
   const yOf = (v) => padT + ch - (Math.min(v, yMax) / yMax) * ch;
+  chartGeom = { W, H, padL, padR, padT, padB, cw, ch, yMax, n, xOf, yOf, previsto, projetado, potencial };
 
   // grid horizontal + rótulos Y
   ctx.font = "11px Segoe UI, Arial, sans-serif";
@@ -324,6 +344,48 @@ function desenharGrafico(p) {
     ctx.lineWidth = 2;
     ctx.stroke();
   }
+}
+
+function configurarTooltipGrafico() {
+  const canvas = $("#chart-projecao");
+  const tip = $("#chart-tooltip");
+  if (!canvas || !tip) return;
+
+  const esconder = () => tip.classList.add("hidden");
+  const mostrar = (idx) => {
+    if (!chartGeom || idx < 0 || idx >= chartGeom.n) {
+      esconder();
+      return;
+    }
+    const g = chartGeom;
+    const linha = (rotulo, cor, valor) =>
+      `<div class="tip-row"><span><i class="tip-dot" style="background:${cor}"></i>${rotulo}</span><strong>${valor}</strong></div>`;
+    tip.innerHTML =
+      `<strong>${fmtData(g.previsto[idx].data)}</strong>` +
+      linha("Previsto", "#fbbf24", fmtCurto(g.previsto[idx]?.horas ?? 0)) +
+      linha("Projetado", "#4f8cff", fmtCurto(g.projetado[idx]?.horas ?? 0)) +
+      linha("Potencial máximo", "#34d399", fmtCurto(g.potencial[idx]?.horas ?? 0));
+    tip.classList.remove("hidden");
+    const rect = canvas.getBoundingClientRect();
+    const x = g.xOf(idx);
+    const larguraTip = tip.offsetWidth;
+    const posX = Math.min(
+      Math.max(8, x - larguraTip / 2),
+      rect.width - larguraTip - 8,
+    );
+    tip.style.left = `${posX}px`;
+    tip.style.top = `${g.padT + 6}px`;
+  };
+  const indicePorEvento = (ev) => {
+    if (!chartGeom) return -1;
+    const rect = canvas.getBoundingClientRect();
+    const x = ev.clientX - rect.left;
+    const g = chartGeom;
+    const frac = (x - g.padL) / Math.max(1, g.cw);
+    return Math.round(Math.max(0, Math.min(1, frac)) * (g.n - 1));
+  };
+  canvas.addEventListener("mousemove", (ev) => mostrar(indicePorEvento(ev)));
+  canvas.addEventListener("mouseleave", esconder);
 }
 
 function renderChartSummary(p) {
@@ -428,6 +490,37 @@ function renderPotencialTipos(p) {
     `<p class="muted">Média dos tetos: <strong>${p.potencial.media_habilidades}%</strong>. ${esc(p.potencial.observacao)}</p>`;
 }
 
+/* --------------------- quantidade por tipo de estudo ------------------ */
+function renderTipoEstudo(p) {
+  const porTipo = p.resumo.por_tipo_estudo || {};
+  const total = Object.values(porTipo).reduce((a, b) => a + b, 0);
+  const mais = p.resumo.tipo_mais_estudado;
+  const menos = p.resumo.tipo_menos_estudado;
+  const cards = Object.keys(SKILL_LABELS)
+    .map((k) => {
+      const qtd = porTipo[k] || 0;
+      const pct = total ? Math.round((qtd / total) * 100) : 0;
+      const classes = ["tipo-card", k === mais ? "mais" : "", k === menos ? "menos" : ""]
+        .filter(Boolean)
+        .join(" ");
+      const marca = k === mais ? " · mais estudado" : k === menos ? " · menos estudado" : "";
+      return `
+        <div class="${classes}">
+          <div class="tipo-label">${esc(SKILL_LABELS[k])}</div>
+          <div class="tipo-value">${qtd}</div>
+          <div class="tipo-foot">${pct}% das atividades${marca}</div>
+        </div>`;
+    })
+    .join("");
+  $("#tipo-estudo").innerHTML =
+    cards +
+    `<p class="muted">Total de ${total} atividade(s) em exercícios, atividades, testes e simulados. ` +
+    (menos
+      ? `O tipo com menos prática é <strong>${esc(SKILL_LABELS[menos])}</strong> — vale reforçá-lo no plano semanal.`
+      : "Registre atividades para ver a distribuição entre os tipos de estudo.") +
+    `</p>`;
+}
+
 /* --------------------------- painel de análise ------------------------ */
 function renderAnalise(p) {
   const d = p.diagnostico;
@@ -482,15 +575,24 @@ function renderPrevisao(p) {
 function renderPlano(p) {
   const plano = p.plano_estudo || [];
   const total = plano.reduce((acc, x) => acc + x.minutos_semana, 0);
+  const porHab = p.desempenho.por_habilidade || {};
+  const prioridade = p.potencial.habilidade_prioritaria;
+  const marca = (x) => {
+    const d = porHab[x.habilidade];
+    const partes = [];
+    if (d) partes.push(`desempenho ${d.percentual}%`);
+    if (prioridade && prioridade.habilidade === x.habilidade) partes.push("prioridade");
+    return partes.length ? `<span class="pill ${d && d.percentual < 60 ? "bad" : ""}">${partes.join(" · ")}</span>` : `—`;
+  };
   $("#plano").innerHTML = `
     <div class="table-wrap">
       <table>
-        <thead><tr><th>Tipo de estudo</th><th class="num">Minutos/semana</th><th>Foco</th></tr></thead>
+        <thead><tr><th>Tipo de estudo</th><th class="num">Minutos/semana</th><th>Foco</th><th>Situação</th></tr></thead>
         <tbody>
           ${plano
             .map(
               (x) =>
-                `<tr><td>${esc(x.rotulo)}</td><td class="num">${x.minutos_semana} min</td><td>${esc(x.foco)}</td></tr>`,
+                `<tr><td>${esc(x.rotulo)}</td><td class="num">${x.minutos_semana} min</td><td>${esc(x.foco)}</td><td>${marca(x)}</td></tr>`,
             )
             .join("")}
         </tbody>
@@ -692,6 +794,26 @@ function configurarFormularios() {
   });
 }
 
+function configurarPeriodo() {
+  const botoes = $$("[data-periodo]");
+  const descricao = $("#periodo-descricao");
+  const textos = {
+    tudo: "todos os registros desde o início dos estudos",
+    365: "últimos 12 meses",
+    90: "últimos 90 dias",
+    30: "últimos 30 dias",
+  };
+  botoes.forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      if (btn.dataset.periodo === state.periodo) return;
+      state.periodo = btn.dataset.periodo;
+      botoes.forEach((b) => b.classList.toggle("active", b === btn));
+      if (descricao) descricao.textContent = textos[state.periodo] || "";
+      await carregarTudo();
+    });
+  });
+}
+
 function configurarAcoes() {
   $("#btn-demo").addEventListener("click", async () => {
     try {
@@ -717,10 +839,12 @@ function configurarAcoes() {
   document.addEventListener("click", async (ev) => {
     const btnS = ev.target.closest("[data-remove-sessao]");
     if (btnS) {
+      if (!window.confirm("Remover esta sessão?")) return;
       try {
         await api(`/sessoes/${btnS.dataset.removeSessao}`, {
           method: "DELETE",
         });
+        mostrarFeedback("Sessão removida.");
         await carregarTudo();
       } catch (err) {
         mostrarFeedback(`Erro ao remover sessão: ${err.message}`, true);
@@ -729,10 +853,12 @@ function configurarAcoes() {
     }
     const btnA = ev.target.closest("[data-remove-atividade]");
     if (btnA) {
+      if (!window.confirm("Remover esta atividade?")) return;
       try {
         await api(`/atividades/${btnA.dataset.removeAtividade}`, {
           method: "DELETE",
         });
+        mostrarFeedback("Atividade removida.");
         await carregarTudo();
       } catch (err) {
         mostrarFeedback(`Erro ao remover atividade: ${err.message}`, true);
@@ -752,6 +878,8 @@ function configurarAcoes() {
 /* ------------------------------- início ------------------------------- */
 document.addEventListener("DOMContentLoaded", () => {
   configurarFormularios();
+  configurarPeriodo();
   configurarAcoes();
+  configurarTooltipGrafico();
   carregarTudo();
 });
