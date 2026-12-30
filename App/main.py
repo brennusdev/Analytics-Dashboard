@@ -15,6 +15,7 @@ import copy
 import csv
 import io
 import json
+import os
 import threading
 import uuid
 from datetime import date, datetime, timedelta
@@ -44,15 +45,52 @@ app = FastAPI(
     version="2.0.0",
 )
 
+def _origens_permitidas() -> list[str]:
+    """Origens do CORS: CORS_ORIGINS (lista separada por vírgula) ou *."""
+    bruto = os.environ.get("CORS_ORIGINS", "*").strip()
+    if bruto == "*" or not bruto:
+        return ["*"]
+    return [item.strip() for item in bruto.split(",") if item.strip()]
+
+
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
-    allow_credentials=True,
+    allow_origins=_origens_permitidas(),
+    allow_credentials=False,
     allow_methods=["*"],
     allow_headers=["*"],
 )
 
 store = Store()
+
+# Janelas de período suportadas pelo painel (dias). "tudo" usa o início dos estudos.
+PERIODOS_DIAS = {"30": 30, "90": 90, "365": 365}
+
+
+def _inicio_janela(uid: str, periodo: str | None) -> date | None:
+    """Data de corte para o período pedido (None = desde o início)."""
+    if not periodo:
+        return None
+    if periodo in PERIODOS_DIAS:
+        return date.today() - timedelta(days=PERIODOS_DIAS[periodo] - 1)
+    if periodo == "tudo":
+        return None
+    raise HTTPException(
+        status_code=422,
+        detail="Período inválido. Use 30, 90, 365 ou tudo.",
+    )
+
+
+def _filtrar_por_periodo(
+    sessoes: list[dict[str, Any]], atividades: list[dict[str, Any]], inicio: date | None
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    if inicio is None:
+        return sessoes, atividades
+    corte = inicio.isoformat()
+    return (
+        [s for s in sessoes if str(s.get("data", ""))[:10] >= corte],
+        [a for a in atividades if str(a.get("data", ""))[:10] >= corte],
+    )
 
 if STATIC_DIR.exists():
     app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
@@ -68,7 +106,7 @@ def _uid(uid: str | None) -> str:
 # --------------------------------------------------------------------------- #
 # cache leve do painel (invalida a cada escrita)
 # --------------------------------------------------------------------------- #
-_cache_paineis: dict[tuple[str, str | None], tuple[int, dict[str, Any]]] = {}
+_cache_paineis: dict[tuple[str, str, str | None, str], tuple[int, dict[str, Any]]] = {}
 _cache_lock = threading.Lock()
 
 
@@ -77,7 +115,7 @@ def _invalidar_cache(uid: str | None = None) -> None:
         if uid is None:
             _cache_paineis.clear()
         else:
-            for chave in [k for k in _cache_paineis if k[0] == uid]:
+            for chave in [k for k in _cache_paineis if k[1] == uid]:
                 _cache_paineis.pop(chave, None)
 
 
@@ -92,19 +130,27 @@ def _perfil_ou_padrao(uid: str) -> dict[str, Any]:
     return perfil
 
 
-def _painel(uid: str, quando: date | None = None) -> dict[str, Any]:
-    chave = (uid, quando.isoformat() if quando else None)
-    versao = _versao_dados(uid)
+def _painel(
+    uid: str, quando: date | None = None, periodo: str | None = None
+) -> dict[str, Any]:
+    # a chave inclui o caminho do banco para que trocar de Store (testes,
+    # restaurações) nunca devolva um painel antigo de outro banco.
+    chave = (str(store.path), uid, quando.isoformat() if quando else None, periodo or "tudo")
+    versao = _versao_dados(uid) + (store.has_profile(uid) and 1 or 0)
     with _cache_lock:
         acerto = _cache_paineis.get(chave)
         if acerto and acerto[0] == versao:
             return copy.deepcopy(acerto[1])
+    sessoes = store.list_sessions(uid)
+    atividades = store.list_activities(uid)
+    inicio = _inicio_janela(uid, periodo)
+    if inicio is not None:
+        sessoes, atividades = _filtrar_por_periodo(sessoes, atividades, inicio)
     painel = projection.gerar_painel(
-        _perfil_ou_padrao(uid),
-        store.list_sessions(uid),
-        store.list_activities(uid),
-        quando,
+        _perfil_ou_padrao(uid), sessoes, atividades, quando
     )
+    painel["_periodo"] = periodo or "tudo"
+    painel["_janela_inicio"] = inicio.isoformat() if inicio else None
     with _cache_lock:
         _cache_paineis[chave] = (versao, copy.deepcopy(painel))
     return painel
@@ -205,8 +251,9 @@ def listar_sessoes(
     tipo: str | None = Query(None),
     limite: int | None = Query(None, ge=1, le=1000),
     deslocamento: int = Query(0, ge=0),
+    ordem: str = Query("asc", pattern="^(asc|desc)$"),
 ):
-    """Lista sessões do estudante com filtros opcionais e paginação."""
+    """Lista sessões do estudante com filtros opcionais, paginação e ordenação."""
     return store.list_sessions(
         _uid(uid),
         data_inicio=data_inicio.isoformat() if data_inicio else None,
@@ -214,6 +261,7 @@ def listar_sessoes(
         tipo=tipo,
         limite=limite,
         deslocamento=deslocamento,
+        ordem=ordem,
     )
 
 
@@ -230,6 +278,35 @@ def criar_sessao(sessao: SessionIn, uid: str = Query(DEFAULT_UID)):
     criada = store.add_session(_uid(uid), payload)
     _invalidar_cache(_uid(uid))
     return criada
+
+
+@app.patch("/api/sessoes/{session_id}")
+def atualizar_sessao(
+    session_id: str, alteracoes: dict[str, Any], uid: str = Query(DEFAULT_UID)
+):
+    """Atualiza parcialmente uma sessão existente (valida o resultado)."""
+    uid = _uid(uid)
+    atual = next(
+        (s for s in store.list_sessions(uid) if s["id"] == session_id), None
+    )
+    if atual is None:
+        raise HTTPException(status_code=404, detail="Sessão não encontrada.")
+    permitidos = {"data", "tipo", "duracao_min", "conteudo", "banda_hsk", "notas"}
+    desconhecidos = set(alteracoes or {}) - permitidos
+    if desconhecidos:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Campos desconhecidos: {', '.join(sorted(desconhecidos))}.",
+        )
+    try:
+        validado = SessionIn(**{**atual, **(alteracoes or {})}).model_dump(mode="json")
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    atualizada = store.update_session(uid, session_id, validado)
+    if atualizada is None:
+        raise HTTPException(status_code=404, detail="Sessão não encontrada.")
+    _invalidar_cache(uid)
+    return atualizada
 
 
 @app.delete("/api/sessoes/{session_id}")
@@ -263,8 +340,9 @@ def listar_atividades(
     habilidade: str | None = Query(None),
     limite: int | None = Query(None, ge=1, le=1000),
     deslocamento: int = Query(0, ge=0),
+    ordem: str = Query("asc", pattern="^(asc|desc)$"),
 ):
-    """Lista atividades do estudante com filtros opcionais e paginação."""
+    """Lista atividades do estudante com filtros opcionais, paginação e ordenação."""
     registros = store.list_activities(
         _uid(uid),
         data_inicio=data_inicio.isoformat() if data_inicio else None,
@@ -273,6 +351,7 @@ def listar_atividades(
         habilidade=habilidade,
         limite=limite,
         deslocamento=deslocamento,
+        ordem=ordem,
     )
     return [_com_percentual(dict(a)) for a in registros]
 
@@ -290,6 +369,39 @@ def criar_atividade(atividade: ActivityIn, uid: str = Query(DEFAULT_UID)):
     return criada
 
 
+@app.patch("/api/atividades/{activity_id}")
+def atualizar_atividade(
+    activity_id: str, alteracoes: dict[str, Any], uid: str = Query(DEFAULT_UID)
+):
+    """Atualiza parcialmente uma atividade existente (valida o resultado)."""
+    uid = _uid(uid)
+    atual = next(
+        (a for a in store.list_activities(uid) if a["id"] == activity_id), None
+    )
+    if atual is None:
+        raise HTTPException(status_code=404, detail="Atividade não encontrada.")
+    permitidos = {
+        "data", "tipo", "habilidade", "titulo", "banda_hsk", "itens", "acertos", "duracao_min", "notas"
+    }
+    desconhecidos = set(alteracoes or {}) - permitidos
+    if desconhecidos:
+        raise HTTPException(
+            status_code=422,
+            detail=f"Campos desconhecidos: {', '.join(sorted(desconhecidos))}.",
+        )
+    try:
+        validado = ActivityIn(**{**atual, **(alteracoes or {})}).model_dump(mode="json")
+    except Exception as exc:
+        raise HTTPException(status_code=422, detail=str(exc)) from exc
+    if validado["acertos"] > validado["itens"]:
+        raise HTTPException(status_code=422, detail="Acertos não podem exceder o número de itens.")
+    atualizada = store.update_activity(uid, activity_id, validado)
+    if atualizada is None:
+        raise HTTPException(status_code=404, detail="Atividade não encontrada.")
+    _invalidar_cache(uid)
+    return _com_percentual(atualizada)
+
+
 @app.delete("/api/atividades/{activity_id}")
 def remover_atividade(activity_id: str, uid: str = Query(DEFAULT_UID)):
     if not store.delete_activity(_uid(uid), activity_id):
@@ -302,9 +414,13 @@ def remover_atividade(activity_id: str, uid: str = Query(DEFAULT_UID)):
 # rotas: painel de análise / projeções
 # --------------------------------------------------------------------------- #
 @app.get("/api/dashboard")
-def dashboard(uid: str = Query(DEFAULT_UID), data: date | None = Query(None)):
+def dashboard(
+    uid: str = Query(DEFAULT_UID),
+    data: date | None = Query(None),
+    periodo: str | None = Query(None, description="30 | 90 | 365 | tudo (padrão)"),
+):
     """Painel de performance: contagens, desempenho, projeções e análise."""
-    painel = _painel(_uid(uid), data)
+    painel = _painel(_uid(uid), data, periodo)
     painel["_acumulado_dias"] = painel.pop("_acumulado_dias", None)
     return painel
 
@@ -543,6 +659,7 @@ def popular_demo(uid: str = Query(DEFAULT_UID)):
     _invalidar_cache(uid)
 
     return {"ok": True, "sessoes": len(sessions), "atividades": len(activities), "uid": uid}
+    
 
 
 @app.post("/api/reset")
