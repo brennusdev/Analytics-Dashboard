@@ -189,6 +189,13 @@ def resumo_sessões_atuais(sessions: list[dict[str, Any]], activities: list[dict
         tipo = a.get("tipo", "exercicio")
         por_tipo[tipo] = por_tipo.get(tipo, 0) + 1
 
+    habilidades: dict[str, int] = {}
+    for a in activities:
+        h = a.get("habilidade") or "vocabulario"
+        habilidades[h] = habilidades.get(h, 0) + 1
+    por_tipo_estudo = {k: habilidades.get(k, 0) for k in bm.SKILLS}
+    mais_estudado = max(por_tipo_estudo, key=por_tipo_estudo.get) if any(por_tipo_estudo.values()) else None
+
     return {
         "aulas": total_aulas,
         "revisoes": total_revisoes,
@@ -205,6 +212,16 @@ def resumo_sessões_atuais(sessions: list[dict[str, Any]], activities: list[dict
         "minutos_exercicio": minutos_exercicios,
         "horas_estudo": round((minutos_sessoes + minutos_exercicios) / 60, 1),
         "horas_aula": round(minutos_sessoes / 60, 1),
+        "por_tipo_estudo": por_tipo_estudo,
+        "tipo_mais_estudado": mais_estudado,
+        "tipo_menos_estudado": (
+            min(
+                [k for k, v in por_tipo_estudo.items() if v == min(por_tipo_estudo.values())],
+                key=lambda k: bm.SKILL_WEIGHTS.get(k, 0),
+            )
+            if any(por_tipo_estudo.values())
+            else None
+        ),
     }
 
 
@@ -513,6 +530,15 @@ def _potencial_maximo(
         )
     media_habilidades = sum(h["potencial"] for h in habilidades) / max(1, len(habilidades))
 
+    # lacuna ponderada: quanto do teto ainda falta, ponderado pelo peso de cada
+    # tipo de estudo (prioriza o que mais impacta o resultado)
+    soma_pesos = sum(h["peso"] for h in habilidades) or 1.0
+    lacuna_ponderada = sum(h["lacuna"] * h["peso"] for h in habilidades) / soma_pesos
+    com_desempenho = [h for h in habilidades if h["desempenho"] is not None]
+    habilidade_prioritaria = (
+        min(com_desempenho, key=lambda h: (h["desempenho"], -h["peso"])) if com_desempenho else None
+    )
+
     return {
         "banda_hsk": banda_potencial["banda"],
         "nivel": banda_potencial["banda"],
@@ -522,6 +548,16 @@ def _potencial_maximo(
         "horas_teto_hsk9": teto_horas,
         "horas_fsi_categoria_iv": bm.FSI_CATEGORY_IV_HOURS,
         "media_habilidades": round(media_habilidades, 1),
+        "lacuna_ponderada": round(lacuna_ponderada, 1),
+        "habilidade_prioritaria": (
+            {
+                "habilidade": habilidade_prioritaria["habilidade"],
+                "rotulo": habilidade_prioritaria["rotulo"],
+                "desempenho": habilidade_prioritaria["desempenho"],
+            }
+            if habilidade_prioritaria
+            else None
+        ),
         "habilidades": habilidades,
         "observacao": (
             "Teto de desenvolvimento: considera o ritmo máximo recomendado até a data-meta e "
@@ -621,6 +657,12 @@ def _diagnostico(
             nomes = ", ".join(bm.SKILL_LABELS.get(k, k) for k in fracas)
             riscos.append(f"Tipos de estudo com desempenho abaixo de 60%: {nomes}.")
             recomendacoes.append(f"Reforce {nomes} com exercícios direcionados.")
+        if por_hab:
+            fraca = min(por_hab, key=lambda k: por_hab[k]["percentual"])
+            fortes.append(
+                f"Tipo de estudo mais fraco: {bm.SKILL_LABELS.get(fraca, fraca)} "
+                f"({por_hab[fraca]['percentual']}%)."
+            )
         fortes_hab = [k for k, v in por_hab.items() if v["percentual"] >= 80]
         if fortes_hab:
             fortes.append(
@@ -645,6 +687,9 @@ def _diagnostico(
     if not recomendacoes:
         recomendacoes.append("Mantenha o ritmo atual e registre exercícios regularmente.")
         recomendacoes.append("Agende uma simulação para validar o nível estimado.")
+
+    if consist["total_dias_ativos"] == 0:
+        recomendacoes.append("Registre seu primeiro dia de estudo para começar a acompanhar o ritmo.")
 
     previsao_meta = next((p for p in previsao if p["banda"] == meta["level"]), None)
     return {
